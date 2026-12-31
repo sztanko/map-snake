@@ -296,6 +296,9 @@ body[data-state='menu'] #menu, body[data-state='paused'] #paused, body[data-stat
 #picker { border: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: #cfdadf; overflow: hidden; }
 #pick-map { position: absolute; inset: 0; }
 #pick-frame { position: absolute; border: 4px solid var(--red); border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 200vmax rgb(20 32 27 / 0.35); }
+/* Above the shading around the square, and away from the panel at the bottom. */
+#pick-map .maplibregl-ctrl-top-right { z-index: 3; }
+#pick-map .maplibregl-ctrl-attrib { margin: 0; font-size: 11px; }
 .pick-bar { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); width: min(500px, calc(100vw - 24px)); padding: 22px 22px 20px; display: flex; flex-direction: column; gap: 12px; }
 .sizes { display: flex; gap: 6px; flex: 1; }
 .pick-bar .go { flex: 1; }

@@ -1,7 +1,7 @@
 import type { Map as MapLibre } from 'maplibre-gl'
 import type { Projection, Pt } from './geo.ts'
 import { dist } from './geo.ts'
-import type { Game } from './game.ts'
+import type { Food, Game } from './game.ts'
 import type { Theme } from './theme.ts'
 
 type XY = [number, number]
@@ -66,14 +66,19 @@ export class Overlay {
     this.scaleA = p.k - this.scaleB * p.y
   }
 
-  draw(game: Game, theme: Theme, time: number, opts: { food: string; guide: boolean; pointer: boolean; inset: Inset }) {
+  draw(game: Game, theme: Theme, time: number, opts: { menu: string[]; guide: boolean; pointer: boolean; inset: Inset }) {
     const c = this.c
     c.clearRect(0, 0, this.w, this.h)
     this.calibrate(game.head)
     if (opts.guide && !game.dead) this.drawGuide(game, theme, time)
-    this.drawFood(game, opts.food, time)
+    const icon = (f: Food) => opts.menu[f.kind % opts.menu.length]
+    // Far to near, so that closer ones overlap those behind them.
+    game.foods
+      .map((f) => ({ f, p: this.screen(f.at) }))
+      .sort((a, b) => a.p[1] - b.p[1])
+      .forEach(({ f, p }) => this.drawFood(p, icon(f), time + (f.kind % 97) / 13, f === game.food))
     this.drawSnake(game, theme, time)
-    if (opts.pointer) this.drawPointer(game, opts.food, opts.inset)
+    if (opts.pointer) this.drawPointer(game, icon(game.food), opts.inset)
   }
 
   private drawGuide(game: Game, theme: Theme, time: number) {
@@ -128,21 +133,22 @@ export class Overlay {
     c.restore()
   }
 
-  private drawFood(game: Game, emoji: string, time: number) {
+  private drawFood([x, y]: Pt, emoji: string, time: number, aimed: boolean) {
     const c = this.c
-    const [x, y] = this.screen(game.food.at)
     if (x < -80 || y < -80 || x > this.w + 80 || y > this.h + 80) return
     const k = this.scale(y)
-    const r = Math.max(9 * k, 13)
+    const r = Math.max(9 * k, aimed ? 13 : 9)
     const flat = Math.cos((this.map.getPitch() * Math.PI) / 180)
     const pulse = (time * 0.8) % 1
     c.save()
     c.strokeStyle = '#e0321f'
     c.lineWidth = 3
-    c.globalAlpha = 1 - pulse
-    c.beginPath()
-    c.ellipse(x, y, r * (0.8 + pulse * 1.6), r * (0.8 + pulse * 1.6) * flat, 0, 0, 7)
-    c.stroke()
+    if (aimed) {
+      c.globalAlpha = 1 - pulse
+      c.beginPath()
+      c.ellipse(x, y, r * (0.8 + pulse * 1.6), r * (0.8 + pulse * 1.6) * flat, 0, 0, 7)
+      c.stroke()
+    }
     c.globalAlpha = 0.28
     c.fillStyle = '#000'
     c.beginPath()

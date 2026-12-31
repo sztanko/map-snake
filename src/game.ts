@@ -37,17 +37,20 @@ export interface Pace {
   max: number
 }
 export const PACES: Record<'calm' | 'normal' | 'rush', Pace> = {
-  calm: { start: 30, perFood: 0.5, max: 50 },
-  normal: { start: 42, perFood: 0.9, max: 80 },
-  rush: { start: 62, perFood: 1.4, max: 120 },
+  calm: { start: 30, perFood: 0.25, max: 50 },
+  normal: { start: 42, perFood: 0.45, max: 80 },
+  rush: { start: 62, perFood: 0.7, max: 120 },
 }
 
 /** A name people can read out: the English one where the local script is not Latin. */
 const spoken = (r: Road) => r.e ?? r.n ?? ''
 
 const START_LENGTH = 60
-const GROWTH = 45
+const GROWTH = 25
 const EAT_RADIUS = 11
+/** One bite per this many metres of street, and no two closer together than `FOOD_GAP`. */
+const FOOD_SPACING = 450
+const FOOD_GAP = 70
 /** How far a requested turn is kept waiting for a junction that offers it. */
 const HOLD_LIMIT = 700
 
@@ -67,6 +70,9 @@ export class Game {
   /** Pending instruction: negative is left, positive is right, magnitude is "how far" round. */
   turn = 0
   boost = 1
+  /** Everything there is to eat right now. */
+  foods: Food[] = []
+  /** The bite that the pointer and the signs talk about: usually the nearest one ahead. */
   food!: Food
   dead: Death | null = null
   streets = new Map<string, number>()
@@ -82,7 +88,9 @@ export class Game {
     this.cur = this.pickStart()
     this.pos = Math.min(4, this.g.edge(this.cur).len * 0.25)
     this.trail.push({ d: this.cur, from: this.pos, to: this.pos, s: 0 })
-    this.placeFood()
+    const n = Math.min(Math.max(Math.round(g.coreLength / FOOD_SPACING), 6), 200)
+    for (let i = 0; i < n; i++) this.placeFood(i ? 25 : 80, i ? Infinity : 260)
+    this.aim()
   }
 
   get speed() {
@@ -120,33 +128,44 @@ export class Game {
     return best
   }
 
-  private placeFood() {
-    const { cost } = this.g.route(this.cur)
-    const reach = Math.min(900, this.g.city.size * 0.45)
-    let fallback: Food | null = null
-    let far = -1
-    for (let i = 0; i < 250; i++) {
+  /** Adds a bite between `near` and `far` metres from the head, away from the others and the snake. */
+  private placeFood(near: number, far: number) {
+    const h = this.head
+    let best: Food | null = null
+    let score = -Infinity
+    for (let i = 0; i < 60; i++) {
       const id = this.g.foodEdges[Math.floor(this.rnd() * this.g.foodEdges.length)]
       const e = this.g.edges[id]
       const t = e.len * (0.2 + this.rnd() * 0.6)
-      const c = Math.min(cost[id * 2] + t, cost[id * 2 + 1] + e.len - t)
-      if (!Number.isFinite(c) || this.occupied(id, t - 12, t + 12)) continue
-      const f: Food = { edge: id, t, at: this.g.at(id * 2, t), kind: Math.floor(this.rnd() * 1e6), street: spoken(e.road) }
-      if (c > 160 && c < reach) {
-        this.food = f
-        return
-      }
-      if (c > far) {
-        far = c
-        fallback = f
-      }
+      if (this.occupied(id, t - 12, t + 12)) continue
+      const at = this.g.at(id * 2, t)
+      const away = dist(at, h)
+      let gap = Infinity
+      for (const f of this.foods) gap = Math.min(gap, dist(f.at, at))
+      const s = Math.min(gap, FOOD_GAP) - Math.max(near - away, away - far, 0)
+      if (s <= score) continue
+      score = s
+      best = { edge: id, t, at, kind: Math.floor(this.rnd() * 1e6), street: spoken(e.road) }
+      if (s >= FOOD_GAP) break
     }
-    if (fallback) this.food = fallback
-    else {
-      const id = this.g.foodEdges[0]
-      const t = this.g.edges[id].len / 2
-      this.food = { edge: id, t, at: this.g.at(id * 2, t), kind: 0, street: spoken(this.g.edges[id].road) }
+    if (best) this.foods.push(best)
+  }
+
+  /** Picks the bite to point at. Sticks with the current one unless another is clearly better. */
+  private aim() {
+    const h = this.head
+    const a = this.g.at(this.cur, Math.max(this.pos - 1, 0))
+    const b = this.g.at(this.cur, Math.max(this.pos - 1, 0) + 2)
+    const l = dist(a, b) || 1
+    const cost = (f: Food) => {
+      const d = dist(h, f.at)
+      const ahead = ((f.at[0] - h[0]) * (b[0] - a[0]) + (f.at[1] - h[1]) * (b[1] - a[1])) / (l * (d || 1))
+      // The snake cannot turn round, so what lies behind is much further than it looks.
+      return d * (1.6 - 0.6 * ahead) * (f === this.food ? 0.7 : 1)
     }
+    let best = this.foods[0]
+    for (const f of this.foods) if (cost(f) < cost(best)) best = f
+    if (best) this.food = best
   }
 
   /** Left is -1, right is +1. Repeated presses pick roads further round. */
@@ -330,16 +349,20 @@ export class Game {
         this.dead = { reason: 'self', street: this.street }
         break
       }
-      if (dist(this.head, this.food.at) < EAT_RADIUS) {
+      const h = this.head
+      const i = this.foods.findIndex((f) => dist(h, f.at) < EAT_RADIUS)
+      if (i >= 0) {
         this.eaten++
         this.target += GROWTH
-        const f = this.food
-        this.placeFood()
+        const [f] = this.foods.splice(i, 1)
+        this.placeFood(120, Infinity)
+        this.aim()
         this.onEat?.(f)
       }
       if (e.len - this.pos < 1e-6) this.advance()
       else if (step === 0) break
     }
+    if (!this.autopilot) this.aim()
     const tail = this.s - this.length
     while (this.trail.length > 1 && this.trail[1].s < tail - 5) this.trail.shift()
   }

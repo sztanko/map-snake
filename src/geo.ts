@@ -272,3 +272,104 @@ export function seaPolygons(coast: Pt[][], r: Rect): Pt[][][] {
   if (!outers.length) outers.push(corners.map((c) => c[1]))
   return outers.map((o) => [o, ...islands.filter((i) => pointInRing(i[0], o))])
 }
+
+/**
+ * Builds polygons from the bare outlines of a multipolygon, whatever their direction or role: every
+ * outline is a change between inside and outside. `corner` says which of the two holds at the
+ * north-west corner. Outlines that never touch the rectangle may be missing.
+ */
+export function evenOddPolygons(lines: Pt[][], r: Rect, corner: boolean): Pt[][][] {
+  const rings: Pt[][] = []
+  const open: Pt[][] = []
+  for (const c of joinLines(lines)) {
+    const closed = c.length > 3 && dist(c[0], c[c.length - 1]) < 0.02
+    if (closed && c.every((p) => inside(p, r))) {
+      rings.push(c.slice(0, -1))
+      continue
+    }
+    let cut = clipLine(c, r)
+    if (closed && cut.length > 1) cut = joinLines(cut)
+    open.push(...cut)
+  }
+  const w = r.maxX - r.minX
+  const h = r.maxY - r.minY
+  const corners: [number, Pt][] = [
+    [0, [r.minX, r.maxY]], [w, [r.maxX, r.maxY]], [w + h, [r.maxX, r.minY]], [2 * w + h, [r.minX, r.minY]],
+  ]
+  // A line that stops in the middle of the map belongs to a broken outline.
+  const sound = open.every((l) => onBorder(l[0], r) && onBorder(l[l.length - 1], r))
+  if (sound && open.length) {
+    const ends = open
+      .flatMap((l, i) => [l[0], l[l.length - 1]].map((p, k) => ({ i, k, s: borderParam(p, r) })))
+      .sort((a, b) => a.s - b.s)
+    // Between neighbouring ends the border is alternately inside and outside.
+    const n = ends.length
+    const opens = (at: number) => (at % 2 === 1) === corner
+    const done = new Set<number>()
+    for (let start = 0; start < n; start++) {
+      if (done.has(start)) continue
+      const ring: Pt[] = []
+      for (let at = start; !done.has(at); ) {
+        const { i, k } = ends[at]
+        const other = ends.findIndex((e) => e.i === i && e.k !== k)
+        done.add(at).add(other)
+        ring.push(...(k ? open[i].slice().reverse() : open[i]))
+        const forward = opens(other)
+        const next = (forward ? other + 1 : other - 1 + n) % n
+        const per = 2 * (w + h)
+        const gap = (s: number) => ((forward ? s - ends[other].s : ends[other].s - s) % per + per) % per
+        const end = gap(ends[next].s)
+        ring.push(...corners
+          .map(([s, p]) => [gap(s), p] as [number, Pt])
+          .filter(([g]) => g > 0 && g < end)
+          .sort((a, b) => a[0] - b[0])
+          .map(([, p]) => p))
+        at = next
+      }
+      if (ring.length > 2) rings.push(ring)
+    }
+  } else if (corner) rings.push(corners.map((c) => c[1]))
+
+  const sorted = rings.map((ring) => ({ ring, a: Math.abs(signedArea(ring)) })).sort((a, b) => b.a - a.a)
+  const out: Pt[][][] = []
+  sorted.forEach(({ ring }, i) => {
+    const around = sorted.slice(0, i).filter((o) => pointInRing(ring[0], o.ring))
+    if (around.length % 2 === 0) out.push([ring])
+    else out.find((o) => o[0] === around[around.length - 1].ring)?.push(ring)
+  })
+  return out
+}
+
+/** Douglas–Peucker on an unclosed ring; `tol` in metres. */
+export function simplifyRing(ring: Pt[], tol: number): Pt[] {
+  if (ring.length < 5) return ring
+  const keep = new Uint8Array(ring.length + 1)
+  const at = (i: number) => ring[i % ring.length]
+  let far = 0
+  ring.forEach((p, i) => { if (dist(p, ring[0]) > dist(ring[far], ring[0])) far = i })
+  if (!far) return ring
+  keep[0] = keep[far] = 1
+  const stack: [number, number][] = [[0, far], [far, ring.length]]
+  while (stack.length) {
+    const [a, b] = stack.pop()!
+    const [ax, ay] = at(a)
+    const dx = at(b)[0] - ax
+    const dy = at(b)[1] - ay
+    const len = Math.hypot(dx, dy) || 1e-9
+    let worst = tol
+    let split = -1
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((at(i)[0] - ax) * dy - (at(i)[1] - ay) * dx) / len
+      if (d > worst) {
+        worst = d
+        split = i
+      }
+    }
+    if (split > 0) {
+      keep[split] = 1
+      stack.push([a, split], [split, b])
+    }
+  }
+  const out = ring.filter((_, i) => keep[i])
+  return out.length < 3 ? ring : out
+}

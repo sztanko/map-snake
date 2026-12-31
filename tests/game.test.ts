@@ -18,7 +18,7 @@ function drive(roads: Road[], a: Pt, b: Pt) {
   game.cur = d
   game.pos = 1
   game.trail = [{ d, from: 1, to: 1, s: 0 }]
-  game.food = { ...game.food, at: [9999, 9999] }
+  game.foods = [{ ...game.food, at: [9999, 9999] }]
   return { g, game }
 }
 const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.2
@@ -168,4 +168,19 @@ describe('endings', () => {
     const g = lap(230)
     expect(g.dead?.reason).toBe('self')
   })
+})
+
+test('food is everywhere, spaced out, and replaced when eaten', () => {
+  const lines: Road[] = []
+  for (let i = -4; i <= 4; i++) lines.push(road([[i * 100, -400], [i * 100, 400]]), road([[-400, i * 100], [400, i * 100]]))
+  const g = new Graph(town(lines))
+  const game = new Game(g, PACES.normal, seeded(3))
+  const n = game.foods.length
+  expect(n).toBeGreaterThanOrEqual(6)
+  expect(game.foods).toContain(game.food)
+  game.foods.forEach((f, i) => game.foods.slice(i + 1).forEach((o) => expect(Math.hypot(f.at[0] - o.at[0], f.at[1] - o.at[1])).toBeGreaterThan(40)))
+  game.autopilot = true
+  until(game, () => game.eaten >= 5)
+  expect(game.eaten).toBe(5)
+  expect(game.foods).toHaveLength(n)
 })

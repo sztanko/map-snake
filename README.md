@@ -35,11 +35,14 @@ Sixteen cities come ready-made. For anywhere else, search for a place or pick a 
 There is no backend.
 
 - `src/osm.ts` turns OpenStreetMap data into a compact, clipped square: roads with widths in metres, buildings, parks, water, trees and labels.
+- `src/request.ts` keeps downloads small: it first measures an area, then asks only for the detail that fits.
 - `src/graph.ts` builds a directed road graph, closes dead ends and finds the well-connected part of the city where food may appear.
 - `src/game.ts` is the whole game without any rendering.
 - `src/mapstyle.ts` draws the city with [MapLibre GL JS](https://maplibre.org/), and `src/overlay.ts` draws the snake on top.
 
 Ready-made cities are static files in `public/cities`. Other places are fetched by your browser from public [Overpass](https://overpass-api.de/) servers, and kept in the browser cache. Place search uses [Photon](https://photon.komoot.io/), and the picker map uses [OpenFreeMap](https://openfreemap.org/). Your searches and chosen places are sent to those services.
+
+A first visit with one ready-made city downloads less than 1 MB. A map of any other place is planned to stay under about 0.45 MB, so very dense or large areas show only their bigger buildings.
 
 Turn restrictions such as "no left turn" are not applied yet. Where OpenStreetMap has no road width, it is estimated from the number of lanes or the type of road.
 

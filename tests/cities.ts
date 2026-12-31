@@ -1,15 +1,21 @@
 import { readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { describe, expect, test } from 'vitest'
 import { PRESETS } from '../src/cities.ts'
 import type { CityData } from '../src/citydata.ts'
 import { Game, PACES } from '../src/game.ts'
 import { Graph } from '../src/graph.ts'
 import { dist } from '../src/geo.ts'
+import { MAP_BUDGET } from '../src/request.ts'
 import { seeded } from './helpers.ts'
 
 export const citySuite = (part: number) => describe.each(PRESETS.filter((_, i) => i % 4 === part))('$name', (preset) => {
   const city: CityData = JSON.parse(readFileSync(`public/cities/${preset.id}.json`, 'utf8'))
   const g = Graph.forCity(city)
+
+  test('is a small download', () => {
+    expect(gzipSync(JSON.stringify(city), { level: 6 }).length).toBeLessThanOrEqual(MAP_BUDGET)
+  })
 
   test('has a playable network', () => {
     expect(city).toMatchObject({ lat: preset.lat, lon: preset.lon, size: preset.size })

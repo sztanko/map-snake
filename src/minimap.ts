@@ -70,7 +70,13 @@ export class Minimap {
       c.strokeStyle = '#fff'
       c.stroke()
     }
-    dot(game.food.at, 0.035, '#e0321f')
+    c.fillStyle = '#e0321f'
+    for (const f of game.foods) {
+      c.beginPath()
+      c.arc(...this.xy(f.at, px), px * 0.009, 0, 7)
+      c.fill()
+    }
+    dot(game.food.at, 0.03, '#e0321f')
     dot(game.head, 0.032, theme.snake.edge)
   }
 }

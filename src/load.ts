@@ -1,13 +1,18 @@
 import { DATA_VERSION, type CityData } from './citydata.ts'
 import type { Preset } from './cities.ts'
-import { buildCity, overpassQuery, type OverpassJson } from './osm.ts'
+import { buildCity, type OverpassJson } from './osm.ts'
+import { chooseDetail, cityQuery, expand, MAP_BUDGET, PACKED, PLAIN, planQuery, readPlan, type Cost, type Detail, type Plan } from './request.ts'
 
-/** Public Overpass servers that allow browser requests, in order of preference. */
-const SERVERS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+/**
+ * Public Overpass servers that allow browser requests, in order of preference. overpass-api.de is
+ * two machines of which only this first one compresses its answers; the browser cannot see which one
+ * replied, so everything else is planned as if uncompressed.
+ */
+const SERVERS: { url: string; cost: Cost; wait?: number }[] = [
+  { url: 'https://lambert.openstreetmap.de/api/interpreter', cost: PACKED },
+  { url: 'https://lambert.openstreetmap.de/api/interpreter', cost: PACKED, wait: 8000 },
+  { url: 'https://overpass-api.de/api/interpreter', cost: PLAIN },
+  { url: 'https://overpass.private.coffee/api/interpreter', cost: PLAIN },
 ]
 const CACHE = `map-snake-v${DATA_VERSION}`
 const KEEP = 12
@@ -33,26 +38,45 @@ export async function loadPlace(p: Place, progress: Progress, signal: AbortSigna
   const hit = await cache?.match(key)
   if (hit) return hit.json()
 
-  const query = overpassQuery(p.lat, p.lon, p.size)
-  let problem = ''
-  for (const [i, server] of SERVERS.entries()) {
+  const ask = async (url: string, query: string, limit: number, seconds: number) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      body: new URLSearchParams({ data: query }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)]),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const json = await readJson(res, limit)
+    if (json.remark) throw new Error(json.remark)
+    return json
+  }
+
+  const plans = new Map<number, Plan>()
+  let tooMuch = false
+  for (const [i, { url, cost, wait }] of SERVERS.entries()) {
     progress(i ? 'That server is busy, trying another…' : 'Asking OpenStreetMap for the streets…')
+    if (wait) await new Promise((r) => setTimeout(r, wait))
+    if (signal.aborted) throw signal.reason
     try {
-      const timeout = AbortSignal.timeout(i ? 45000 : 60000)
-      const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: query }), signal: AbortSignal.any([signal, timeout]) })
-      if (!res.ok) {
-        problem = `HTTP ${res.status}`
+      // Without compression only a small square fits, so close in on the middle.
+      const sizes = cost === PACKED ? [p.size] : [p.size, ...[1200, 900].filter((s) => s < p.size)]
+      let size = p.size
+      let detail: Detail | null = null
+      for (size of sizes) {
+        if (!plans.has(size)) plans.set(size, readPlan(await ask(url, planQuery(p.lat, p.lon, size), 100_000, 30)))
+        detail = chooseDetail(plans.get(size)!, size, cost)
+        // A bare street grid is not worth it while a smaller square can still have buildings.
+        if (detail && (Number.isFinite(detail.building) || size === sizes[sizes.length - 1])) break
+      }
+      if (!detail) {
+        tooMuch ||= cost === PACKED
         continue
       }
-      const json = await readJson(res, progress)
-      if (json.remark && !json.elements.length) {
-        problem = json.remark
-        continue
-      }
+      progress('Downloading streets and buildings…')
+      const json = await ask(url, cityQuery(p.lat, p.lon, size, detail), cost === PACKED ? MAP_BUDGET * 9 : MAP_BUDGET * 1.1, 60)
       progress('Drawing the map…')
       await new Promise((r) => setTimeout(r, 30))
-      const city = buildCity(json, p.lat, p.lon, p.size)
-      if (cache) {
+      const city = buildCity(expand(json), p.lat, p.lon, size)
+      if (cache && size === p.size) {
         const keys = await cache.keys()
         for (const old of keys.slice(0, Math.max(0, keys.length - KEEP + 1))) await cache.delete(old)
         await cache.put(key, new Response(JSON.stringify(city))).catch(() => {})
@@ -60,26 +84,31 @@ export async function loadPlace(p: Place, progress: Progress, signal: AbortSigna
       return city
     } catch (e) {
       if (signal.aborted) throw e
-      problem = String(e)
+      console.warn('Overpass:', url, e)
     }
   }
-  console.warn('Overpass failed:', problem)
+  if (tooMuch) throw new Error('There is too much on the map here for a small download. Pick a smaller area.')
   throw new Error('The OpenStreetMap servers are busy right now. Try again in a minute, pick a smaller area, or play one of the ready-made cities.')
 }
 
-async function readJson(res: Response, progress: Progress): Promise<OverpassJson> {
+/** Reads an answer, giving up once it is far larger than planned. `limit` counts uncompressed bytes. */
+async function readJson(res: Response, limit: number): Promise<OverpassJson> {
   if (!res.body) return res.json()
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-  const parts: string[] = []
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
   let n = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    parts.push(value)
     n += value.length
-    progress(`Downloading streets and buildings… ${(n / 1e6).toFixed(1)} MB`)
+    if (n > limit) {
+      void reader.cancel()
+      throw new Error('The answer is larger than planned')
+    }
+    text += decoder.decode(value, { stream: true })
   }
-  return JSON.parse(parts.join(''))
+  return JSON.parse(text)
 }
 
 export interface Hit {

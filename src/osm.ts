@@ -1,12 +1,12 @@
 import {
-  centroid, clipLine, clipRing, inside, joinLines, pointInRing, Projection, seaPolygons, signedArea,
+  centroid, clipLine, clipRing, evenOddPolygons, inside, joinLines, pointInRing, Projection, seaPolygons, signedArea, simplifyRing,
   type Pt, type Rect,
 } from './geo.ts'
 import { DATA_VERSION, encode, type AreaKind, type CityData, type Poi, type Road } from './citydata.ts'
 
-type Tags = Record<string, string>
-interface LL { lat: number; lon: number }
-interface Element {
+export type Tags = Record<string, string>
+export interface LL { lat: number; lon: number }
+export interface Element {
   type: 'node' | 'way' | 'relation'
   id: number
   lat?: number
@@ -14,6 +14,8 @@ interface Element {
   tags?: Tags
   geometry?: (LL | null)[]
   members?: { type: string; role: string; geometry?: (LL | null)[] }[]
+  /** Only the parts of a multipolygon's outline that touch the map, plus whether it covers the north-west corner. */
+  pieces?: { lines: LL[][]; corner: boolean }
 }
 export interface OverpassJson {
   osm3s?: { timestamp_osm_base?: string }
@@ -26,27 +28,30 @@ export function squareRect(size: number): Rect {
   return { minX: -h, minY: -h, maxX: h, maxY: h }
 }
 
+/** Tag filters for everything drawn as a coloured surface. */
+export const AREA_TAGS: [string, string][] = [
+  ['natural', 'water|wood|scrub|beach|sand|grassland|heath|wetland|shingle'],
+  ['waterway', 'riverbank|dock'],
+  ['landuse', 'grass|forest|meadow|recreation_ground|village_green|flowerbed|cemetery|commercial|retail|industrial|railway|basin|reservoir'],
+  ['leisure', 'park|garden|pitch|playground|golf_course|nature_reserve|common|stadium|marina'],
+  ['amenity', 'parking|school|university|college|hospital|place_of_worship|theatre|cinema|library|townhall|marketplace|embassy|arts_centre|courthouse'],
+  ['tourism', 'museum|gallery|attraction|zoo|aquarium|hotel|viewpoint'],
+  ['historic', 'castle|monument|palace|fort|ruins|archaeological_site'],
+  ['place', 'square'],
+  ['man_made', 'pier'],
+]
+
+/** Everything at full detail. Large; only `npm run bake` uses it. The browser sends `cityQuery` instead. */
 export function overpassQuery(lat: number, lon: number, size: number): string {
   const p = new Projection(lat, lon)
   const h = size / 2 + 5
   const [w, s] = p.toLngLat(-h, -h)
   const [e, n] = p.toLngLat(h, h)
-  const areas: [string, string][] = [
-    ['natural', 'water|wood|scrub|beach|sand|grassland|heath|wetland|shingle'],
-    ['waterway', 'riverbank|dock'],
-    ['landuse', 'grass|forest|meadow|recreation_ground|village_green|flowerbed|cemetery|commercial|retail|industrial|railway|basin|reservoir'],
-    ['leisure', 'park|garden|pitch|playground|golf_course|nature_reserve|common|stadium|marina'],
-    ['amenity', 'parking|school|university|college|hospital|place_of_worship|theatre|cinema|library|townhall|marketplace|embassy|arts_centre|courthouse'],
-    ['tourism', 'museum|gallery|attraction|zoo|aquarium|hotel|viewpoint'],
-    ['historic', 'castle|monument|palace|fort|ruins|archaeological_site'],
-    ['place', 'square'],
-    ['man_made', 'pier'],
-  ]
   return `[out:json][timeout:90][bbox:${[s, w, n, e].map((v) => v.toFixed(6)).join()}];
 (
 way[highway];
 way[building];relation[building][type=multipolygon];
-${areas.map(([k, v]) => `way[${k}~"^(${v})$"];relation[${k}~"^(${v})$"][type=multipolygon];`).join('\n')}
+${AREA_TAGS.map(([k, v]) => `way[${k}~"^(${v})$"];relation[${k}~"^(${v})$"][type=multipolygon];`).join('\n')}
 way[natural=coastline];
 way[waterway~"^(river|stream|canal)$"];
 way[railway~"^(rail|light_rail|tram|subway|narrow_gauge|monorail)$"];
@@ -198,6 +203,7 @@ export function buildCity(json: OverpassJson, lat: number, lon: number, size: nu
   const areas: { k: AreaKind; g: Pt[][]; size: number }[] = []
 
   const polygons = (el: Element): Pt[][][] => {
+    if (el.pieces) return evenOddPolygons(el.pieces.lines.map(xy), rect, el.pieces.corner)
     if (el.type === 'way') {
       const ring = xy(el.geometry)
       if (ring.length < 4) return []
@@ -219,7 +225,7 @@ export function buildCity(json: OverpassJson, lat: number, lon: number, size: nu
   }
   const clipPoly = (poly: Pt[][]) => {
     const rings = poly.map((r) => (r.every((p) => inside(p, rect)) ? r : clipRing(r, rect)))
-    return rings[0].length < 3 ? null : rings.filter((r) => r.length >= 3)
+    return rings[0].length < 3 ? null : rings.filter((r) => r.length >= 3).map((r) => simplifyRing(r, 0.25))
   }
 
   for (const el of json.elements) {

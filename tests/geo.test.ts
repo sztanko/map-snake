@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { clipLine, clipRing, pointInRing, seaPolygons, signedArea, type Pt } from '../src/geo.ts'
+import { describe, expect, test } from 'vitest'
+import { clipLine, clipRing, evenOddPolygons, pointInRing, seaPolygons, signedArea, simplifyRing, type Pt } from '../src/geo.ts'
 
 const r = { minX: -10, minY: -10, maxX: 10, maxY: 10 }
 
@@ -40,4 +40,38 @@ test('an island on its own is surrounded by sea', () => {
   const sea = seaPolygons([[[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]], r)
   expect(wet(sea, [8, 8])).toBe(true)
   expect(wet(sea, [0, 0])).toBe(false)
+})
+
+describe('evenOddPolygons', () => {
+  const box = (s: number): Pt[] => [[-s, -s], [s, -s], [s, s], [-s, s], [-s, -s]]
+  test('a shore cut off by the map edge, whichever way it runs', () => {
+    for (const line of [[[2, -20], [2, 20]], [[2, 20], [2, -20]]] as Pt[][]) {
+      const west = evenOddPolygons([line], r, true)
+      expect(wet(west, [-8, 0])).toBe(true)
+      expect(wet(west, [8, 0])).toBe(false)
+      const east = evenOddPolygons([line], r, false)
+      expect(wet(east, [-8, 0])).toBe(false)
+      expect(wet(east, [8, 0])).toBe(true)
+      expect(Math.abs(signedArea(west[0][0])) + Math.abs(signedArea(east[0][0]))).toBeCloseTo(400)
+    }
+  })
+  test('a river with an island, and its opposite', () => {
+    const banks: Pt[][] = [[[-5, -20], [-5, 20]], [[5, 20], [5, -20]], box(1)]
+    const river = evenOddPolygons(banks, r, false)
+    const land = evenOddPolygons(banks, r, true)
+    for (const [p, w] of [[[3, 0], true], [[0, 0], false], [[-8, 0], false], [[8, 0], false]] as [Pt, boolean][]) {
+      expect(wet(river, p)).toBe(w)
+      expect(wet(land, p)).toBe(!w)
+    }
+  })
+  test('covering everything, nothing, and a broken outline', () => {
+    expect(Math.abs(signedArea(evenOddPolygons([], r, true)[0][0]))).toBeCloseTo(400)
+    expect(evenOddPolygons([], r, false)).toEqual([])
+    expect(evenOddPolygons([[[0, 0], [3, 3]]], r, false)).toEqual([])
+    expect(wet(evenOddPolygons([box(5), box(3), box(1)], r, false), [0, 0])).toBe(true)
+  })
+})
+
+test('simplifyRing drops only what cannot be seen', () => {
+  expect(simplifyRing([[0, 0], [5, 0.1], [10, 0], [10, 10], [5, 14], [0, 10]], 0.25)).toEqual([[0, 0], [10, 0], [10, 10], [5, 14], [0, 10]])
 })

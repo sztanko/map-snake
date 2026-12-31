@@ -141,7 +141,11 @@ function openPreset(id: string) {
 }
 function openPlace(p: Place) {
   const id = `@${p.lat.toFixed(5)},${p.lon.toFixed(5)},${p.size},${encodeURIComponent(p.name)}`
-  return open(id, p.name, WORLD_FOOD, (s) => loadPlace(p, busy, s))
+  return open(id, p.name, WORLD_FOOD, async (s) => {
+    const city = await loadPlace(p, busy, s)
+    if (city.size < p.size) toast('The main map server is busy, so this is a smaller map. Try again later for the full one.')
+    return city
+  })
 }
 /** Opens whatever a URL fragment or a stored id refers to. */
 function openId(id: string): Promise<void> {
@@ -513,7 +517,7 @@ function frame(now: number) {
   map.redraw()
   const hudOn = state === 'playing' || state === 'ready' || state === 'paused'
   overlay.draw(game, theme, now / 1000, {
-    food: emoji,
+    menu: place.food,
     guide: state === 'playing' || state === 'ready',
     pointer: hudOn && camera.view !== 'whole',
     inset: { left: 0, right: 0, top: 110, bottom: innerWidth <= 760 ? 130 : 0 },
