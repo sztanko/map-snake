@@ -165,6 +165,7 @@ function newGame(demo: boolean) {
   g.autopilot = true
   // Let the snake uncoil so that it starts with a body.
   while (g.s < 62 && !g.dead) g.update(0.02)
+  g.time = 0
   g.autopilot = demo
   g.streets.clear()
   g.onEat = () => {
@@ -208,20 +209,26 @@ function toMenu() {
   setState('menu')
 }
 
-const metres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`)
+const metres = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`)
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const bestKey = (id: string) => `best:${id.split(',').slice(0, 3).join()}`
 
 function finish() {
   const g = game!
-  sounds.die()
-  navigator.vibrate?.(180)
+  if (g.won) sounds.win()
+  else sounds.die()
+  navigator.vibrate?.(g.won ? [80, 60, 80, 60, 200] : 180)
   const old = Number(store.get(bestKey(place.id)) ?? 0)
   const best = Math.max(old, g.eaten)
   if (g.eaten > old) store.set(bestKey(place.id), String(g.eaten))
-  const on = g.dead!.street ? ` on ${g.dead!.street}` : ''
-  $('over-text').textContent = `The snake ran into its own body${on}.`
-  if (g.eaten > old && old > 0) $('over-text').textContent += ' That is a new best!'
-  $('o-eaten').textContent = String(g.eaten)
+  const on = g.dead?.street ? ` on ${g.dead.street}` : ''
+  $('over').classList.toggle('red', !g.won)
+  $('over-title').textContent = g.won ? 'You won!' : 'You bit yourself'
+  $('over-text').textContent = g.won
+    ? `The snake ate everything in ${place.name} in ${clock(g.time)}.`
+    : `The snake ran into its own body${on}, with ${g.foods.length} still to eat.`
+  if (!g.won && g.eaten > old && old > 0) $('over-text').textContent += ' That is a new best!'
+  $('o-eaten').textContent = `${g.eaten}/${g.total}`
   $('o-length').textContent = metres(g.target)
   $('o-streets').textContent = String(g.streets.size)
   $('o-best').textContent = String(best)
@@ -234,7 +241,8 @@ function finish() {
 
 async function share() {
   const g = game!
-  const text = `I ate ${g.eaten} ${place.food[0]} and grew to ${metres(g.target)} on the streets of ${place.name}. Beat that in Map Snake!`
+  const did = g.won ? `I ate all ${g.total} ${place.food[0]} in ${clock(g.time)}` : `I ate ${g.eaten} of ${g.total} ${place.food[0]}`
+  const text = `${did} and grew to ${metres(g.target)} on the streets of ${place.name}. Beat that in Map Snake!`
   const url = location.href
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text, url })
@@ -500,14 +508,14 @@ function frame(now: number) {
   last = now
   if (!game || !graph) return
   const emoji = place.food[game.food.kind % place.food.length]
-  if (state === 'playing' && !game.dead) {
+  if (state === 'playing' && !game.dead && !game.won) {
     rolling += dt
     game.boost = Math.min(1, 0.35 + rolling * 0.65) * (held.slow ? 0.6 : held.fast ? 1.6 : 1)
     game.update(dt)
-    if (game.dead) finish()
+    if (game.dead || game.won) finish()
   } else if (state === 'menu') {
     game.update(dt)
-    if (game.dead) newGame(true)
+    if (game.dead || game.won) newGame(true)
   }
   camera.step(map, game, proj, Math.min(passed, 0.4), pad())
   map.redraw()
@@ -521,7 +529,7 @@ function frame(now: number) {
   if (!hudOn) return
   text('street', game.sign || 'Unnamed road')
   text('district', game.street !== game.sign ? `${game.street}, ${place.name}` : place.name)
-  text('eaten', String(game.eaten))
+  text('eaten', `${game.eaten}/${game.total}`)
   text('length', metres(game.target))
   text('food-icon', emoji)
   text('food-street', game.food.street || 'Side street')

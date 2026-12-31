@@ -70,7 +70,7 @@ export class Overlay {
     const c = this.c
     c.clearRect(0, 0, this.w, this.h)
     this.calibrate(game.head)
-    if (opts.guide && !game.dead) this.drawGuide(game, theme, time)
+    if (opts.guide && !game.dead && !game.won) this.drawGuide(game, theme, time)
     const icon = (f: Food) => opts.menu[f.kind % opts.menu.length]
     // Far to near, so that closer ones overlap those behind them.
     game.foods
@@ -78,7 +78,7 @@ export class Overlay {
       .sort((a, b) => a.p[1] - b.p[1])
       .forEach(({ f, p }) => this.drawFood(p, icon(f), time + (f.kind % 97) / 13, f === game.food))
     this.drawSnake(game, theme, time)
-    if (opts.pointer) this.drawPointer(game, icon(game.food), opts.inset)
+    if (opts.pointer && !game.won) this.drawPointer(game, icon(game.food), opts.inset)
   }
 
   private drawGuide(game: Game, theme: Theme, time: number) {
@@ -364,7 +364,7 @@ export class Overlay {
       c.lineTo(t + r * 0.4, -r * 0.3)
       c.stroke()
     }
-    const near = !game.dead && dist(game.head, game.food.at) < 45
+    const near = !game.dead && !game.won && dist(game.head, game.food.at) < 45
     c.beginPath()
     c.moveTo(-r * 0.9, -r * 0.72)
     c.bezierCurveTo(-r * 0.2, -r * 1.25, r * 0.7, -r * 1.05, r * 1.35, -r * 0.42)

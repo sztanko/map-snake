@@ -6,7 +6,7 @@ The classic snake game, played on real city streets.
 
 ![Map Snake on the streets of Paris](public/preview.jpg)
 
-The snake follows the roads of a real city, gets longer with every meal, and must not bite itself or leave the map. It obeys one-way streets and goes straight on unless you tell it otherwise.
+The snake follows the roads of a real city, gets longer with every meal, and must not bite itself. Eat everything on the map to win: nothing grows back. It obeys one-way streets and goes straight on unless you tell it otherwise.
 
 ## How to play
 
@@ -23,7 +23,7 @@ The snake follows the roads of a real city, gets longer with every meal, and mus
 - One press takes the first road on that side. Press twice for the second road round, three times for the third.
 - If the next junction has no road on that side, the turn waits for one that does. The blue line always shows where the snake will go.
 - A roundabout counts as one junction, and you can still change the exit while going round.
-- Small roads, tracks and pedestrian streets are open too. At a dead end the snake turns round, and on a road that is the only way in and out it can slip past itself.
+- Small roads, tracks and pedestrian streets are open too. At a dead end the snake turns round, and on a road that is the only way in and out it can slip past itself. There is never food in a cul-de-sac.
 - Grey streets are closed: roads that only lead off the map, private roads, very short stubs, one-way streets that lead nowhere, and footpaths (except in places like Venice).
 - Roads that cross on a bridge or in a tunnel do not touch.
 

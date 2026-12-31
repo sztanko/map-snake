@@ -30,6 +30,8 @@ const TIERS: Set<string>[] = [
 export const isSmall = (r: Road) => r.k === 'service' || r.k === 'track'
 /** Below this many metres of connected road we open up footpaths too (think Venice). */
 const MIN_NETWORK = 4000
+/** A loop shorter than this at the end of a road is still a cul-de-sac. */
+const SMALL_LOOP = 400
 
 /**
  * Directed road graph. A directed edge is `edge.id * 2` along the geometry and `+ 1` against it.
@@ -45,7 +47,7 @@ export class Graph {
   alive: boolean[] = []
   /** Edges that are the only way in and out of somewhere. The snake may pass itself there. */
   lone: boolean[] = []
-  /** Undirected edges where food may appear: those the snake can reach and leave again. */
+  /** Undirected edges where food may appear: those the snake can reach, but not in cul-de-sacs. */
   foodEdges: number[] = []
   /** Directed edges in the largest strongly connected component. */
   core: boolean[] = []
@@ -63,6 +65,9 @@ export class Graph {
     this.alive = this.core.slice()
     // Closed roads no longer count as a second way in.
     this.findLone()
+    this.succ = this.alive.map((on, d) => (on ? this.follow(d) : []))
+    this.seen = new Int32Array(this.alive.length)
+    this.prev = new Int32Array(this.alive.length)
     this.findFoodEdges()
   }
 
@@ -123,6 +128,12 @@ export class Graph {
 
   /** Directed edges that can follow `d`. Turning round is the only choice at a dead end, and no choice elsewhere. */
   next(d: number): number[] {
+    return this.succ ? this.succ[d] : this.follow(d)
+  }
+  /** Filled in once it is settled which roads are open. */
+  private succ: number[][] | null = null
+
+  private follow(d: number): number[] {
     const n = this.to(d)
     const on = this.out[n].filter((s) => s !== (d ^ 1) && this.alive[s])
     if (on.length || this.offMap[n] || !this.alive[d ^ 1] || !this.lone[d >> 1]) return on
@@ -328,9 +339,155 @@ export class Graph {
   }
 
   private findFoodEdges() {
+    const dead = this.culDeSacs()
     const use = this.edges.filter((e) => this.core[e.id * 2] || this.core[e.id * 2 + 1])
-    const ok = use.filter((e) => e.len > 8 && !e.road.tunnel)
-    this.foodEdges = (ok.length > 20 ? ok : use).map((e) => e.id)
+    const ok = use.filter((e) => !dead.has(e.id))
+    const good = ok.filter((e) => e.len > 8 && !e.road.tunnel)
+    this.foodEdges = (good.length > 5 ? good : ok.length ? ok : use).map((e) => e.id)
+  }
+
+  /**
+   * Edges in dead ends, including those that finish in a little loop such as a turning circle.
+   * Blocks joined by `lone` roads form a tree; its small leaves are taken off until none is left.
+   */
+  private culDeSacs(): Set<number> {
+    const open = this.edges.filter((e) => this.alive[e.id * 2] || this.alive[e.id * 2 + 1])
+    const at: Edge[][] = this.nodes.map(() => [])
+    for (const e of open) {
+      at[e.a].push(e)
+      at[e.b].push(e)
+    }
+    // Blocks: everything connected without using a lone road.
+    const block = new Int32Array(this.nodes.length).fill(-1)
+    const edges: Edge[][] = []
+    for (const { a: first } of open) {
+      if (block[first] >= 0) continue
+      const inside = new Set<Edge>()
+      block[first] = edges.length
+      const q = [first]
+      while (q.length)
+        for (const e of at[q.pop()!]) {
+          if (this.lone[e.id]) continue
+          inside.add(e)
+          for (const n of [e.a, e.b]) if (block[n] < 0) q.push(n), (block[n] = edges.length)
+        }
+      edges.push([...inside])
+    }
+    // The other end of a lone road starts a block of its own, so every node has one by now, or is an end.
+    for (const e of open) for (const n of [e.a, e.b]) if (block[n] < 0) block[n] = edges.push([]) - 1
+    const links: Set<Edge>[] = edges.map(() => new Set())
+    for (const e of open)
+      if (this.lone[e.id]) {
+        links[block[e.a]].add(e)
+        links[block[e.b]].add(e)
+      }
+    const dead = new Set<number>()
+    const small = (b: number) => links[b].size === 1 && edges[b].reduce((t, e) => t + e.len, 0) < SMALL_LOOP
+    const todo = edges.map((_, b) => b).filter(small)
+    while (todo.length) {
+      const b = todo.pop()!
+      if (!small(b)) continue
+      const [road] = links[b]
+      const next = block[road.a] === b ? block[road.b] : block[road.a]
+      for (const e of [road, ...edges[b]]) dead.add(e.id)
+      links[b].clear()
+      links[next].delete(road)
+      todo.push(next)
+    }
+    return dead
+  }
+
+  private hubEdge = -1
+  private safety = new Map<number, boolean>()
+
+  /** A directed edge in the well-connected part of town: the one from which most others can be visited. */
+  get hub(): number {
+    if (this.hubEdge >= 0) return this.hubEdge
+    const middle = (id: number) => Math.hypot(...this.at(id * 2, this.edges[id].len / 2))
+    const near = this.foodEdges.slice().sort((a, b) => middle(a) - middle(b))
+    const pick = (list: number[], n: number) => Array.from({ length: n }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / n)])
+    const sample = pick(near, 20)
+    let most = -1
+    for (const id of pick(near.slice(0, Math.ceil(near.length / 2)), 16)) {
+      const d = this.alive[id * 2] ? id * 2 : id * 2 + 1
+      const n = sample.filter((e) => this.tour(e, d)).length
+      if (n <= most) continue
+      most = n
+      this.hubEdge = d
+      if (n >= 18) break
+    }
+    return this.hubEdge
+  }
+
+  /** Can a long snake visit this edge and get out again? */
+  safe(edge: number): boolean {
+    let ok = this.safety.get(edge)
+    if (ok === undefined) this.safety.set(edge, (ok = !!this.tour(edge, this.hub)))
+    return ok
+  }
+
+  /**
+   * A round trip from `hub` along this edge and back that a snake of any length survives, or null.
+   * There is none, for example, in a loop that is entered and left by the same crossing.
+   */
+  tour(edge: number, hub: number): number[] | null {
+    for (const d of [edge * 2, edge * 2 + 1]) {
+      if (!this.alive[d]) continue
+      const there = this.path(hub, d)
+      const out = there && this.path(d, hub, there)
+      if (out && this.clean([...there, ...out.slice(1)])) return [...there, ...out.slice(1)]
+      const back = this.path(d, hub)
+      const into = back && this.path(hub, d, back)
+      if (into && this.clean([...into, ...back.slice(1)])) return [...into, ...back.slice(1)]
+    }
+    return null
+  }
+
+  /** Would a snake that never ends get to the last edge of this trip without biting itself? */
+  private clean(trip: number[]): boolean {
+    const nodes = new Set<number>()
+    const roads = new Set([trip[0] >> 1])
+    for (let i = 1; i < trip.length - 1; i++) {
+      const d = trip[i]
+      const n = this.from(d)
+      if (nodes.has(n) && !this.lone[trip[i - 1] >> 1] && !this.lone[d >> 1]) return false
+      if (roads.has(d >> 1) && !this.lone[d >> 1]) return false
+      nodes.add(n)
+      roads.add(d >> 1)
+    }
+    return true
+  }
+
+  private seen = new Int32Array(0)
+  private prev = new Int32Array(0)
+  private round = 0
+
+  /** Fewest-crossings path between two directed edges, both included, that keeps clear of another path. */
+  private path(from: number, to: number, clear: number[] = []): number[] | null {
+    if (from === to) return [from]
+    const { seen, prev } = this
+    const round = ++this.round
+    const roads = new Set(clear.map((d) => d >> 1))
+    const nodes = new Set(clear.slice(1).map((d) => this.from(d)))
+    const q = [from]
+    seen[from] = round
+    for (let i = 0; i < q.length; i++) {
+      const d = q[i]
+      const met = nodes.size > 0 && nodes.has(this.to(d))
+      for (const s of this.next(d)) {
+        if (seen[s] === round) continue
+        if ((met || (s !== to && roads.has(s >> 1))) && !this.lone[d >> 1] && !this.lone[s >> 1]) continue
+        seen[s] = round
+        prev[s] = d
+        if (s === to) {
+          const out = [s]
+          while (out[out.length - 1] !== from) out.push(prev[out[out.length - 1]])
+          return out.reverse()
+        }
+        q.push(s)
+      }
+    }
+    return null
   }
 
   /**

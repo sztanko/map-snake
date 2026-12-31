@@ -204,7 +204,7 @@ describe('endings', () => {
   })
 })
 
-test('food is everywhere, spaced out, and replaced when eaten', () => {
+test('food is everywhere and spaced out; eating all of it wins', () => {
   const lines: Road[] = []
   for (let i = -4; i <= 4; i++) lines.push(road([[i * 100, -400], [i * 100, 400]]), road([[-400, i * 100], [400, i * 100]]))
   const g = new Graph(town(lines))
@@ -216,5 +216,28 @@ test('food is everywhere, spaced out, and replaced when eaten', () => {
   game.autopilot = true
   until(game, () => game.eaten >= 5)
   expect(game.eaten).toBe(5)
-  expect(game.foods).toHaveLength(n)
+  expect(game.foods).toHaveLength(n - 5)
+  expect(game.total).toBe(n)
+  expect(game.won).toBe(false)
+  game.target = 60
+  game.foods.length = 1
+  game.food = game.foods[0]
+  until(game, () => game.won)
+  expect(game.won).toBe(true)
+  const s = game.s
+  game.update(1)
+  expect(game.s).toBe(s)
+})
+
+test('no food in cul-de-sacs, with or without a turning circle', () => {
+  const block = (x: number) => [road([[x, 0], [x, 200]]), road([[x, 200], [x + 200, 200]]), road([[x + 200, 200], [x + 200, 0]]), road([[x + 200, 0], [x, 0]])]
+  const g = new Graph(town([
+    ...block(-300), ...block(200), // 0-7: two blocks
+    road([[-100, 0], [200, 0]]), // 8: the only road between them
+    road([[400, 0], [400, -200]]), // 9: plain dead end
+    road([[-300, 0], [-300, -100]]), road([[-300, -100], [-300, -200]]), road([[-300, -100], [-400, -100]]), // 10-12: branching dead end
+    road([[-100, 200], [-100, 300]]), road([[-100, 300], [-80, 330], [-120, 330], [-100, 300]]), // 13-14: turning circle
+  ]))
+  expect(g.edges.every((e) => g.alive[e.id * 2])).toBe(true)
+  expect([...g.foodEdges].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
 })

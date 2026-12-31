@@ -34,6 +34,9 @@ export const sounds = {
     tone(420, 640, 0, 0.09, 'triangle', 0.16)
     tone(640, 980, 0.08, 0.13, 'triangle', 0.16)
   },
+  win: () => {
+    ;[523, 659, 784, 1047].forEach((f, i) => tone(f, f, i * 0.13, i === 3 ? 0.7 : 0.2, 'triangle', 0.18))
+  },
   die: () => {
     tone(320, 70, 0, 0.5, 'sawtooth', 0.1)
     tone(180, 45, 0.12, 0.6, 'triangle', 0.16)

@@ -32,6 +32,25 @@ export const citySuite = (part: number) => describe.each(PRESETS.filter((_, i) =
     })
   })
 
+  test('a snake of any length can eat every bite and get out again', () => {
+    for (let seed = 0; seed < 12; seed++) expect(new Game(g, PACES.rush, seeded(seed)).foods.length).toBeGreaterThan(80)
+    const game = new Game(g, PACES.rush, seeded(7))
+    for (const f of game.foods) {
+      const tour = g.tour(f.edge, g.hub)!
+      const far = { ...f, at: [9999, 9999] as [number, number] }
+      Object.assign(game, {
+        cur: g.hub, pos: 0, s: 0, length: 1e6, target: 1e6, eaten: 0, turn: 0, foods: [f, far], food: f,
+        trail: [{ d: g.hub, from: 0, to: 0, s: 0 }], queue: tour.slice(1, -1), circle: null,
+      })
+      // The trip is done once the snake is on its last road but one, right behind its own tail, and has eaten.
+      while (!game.dead && (game.trail.length < tour.length - 1 || game.foods.length > 1) && game.s < 50000) game.update(0.1)
+      expect(game.trail.length).toBeGreaterThanOrEqual(tour.length - 1)
+      expect(game.trail.slice(0, tour.length - 1).map((p) => p.d)).toEqual(tour.slice(0, -1))
+      expect(game.foods).toEqual([far])
+      game.dead = null
+    }
+  })
+
   test('the autopilot reaches food and obeys one-way streets', () => {
     let eaten = 0
     for (let seed = 0; seed < 3; seed++) {

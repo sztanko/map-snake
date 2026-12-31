@@ -76,7 +76,7 @@ export class Minimap {
       c.arc(...this.xy(f.at, px), px * 0.009, 0, 7)
       c.fill()
     }
-    dot(game.food.at, 0.03, '#e0321f')
+    if (!game.won) dot(game.food.at, 0.03, '#e0321f')
     dot(game.head, 0.032, theme.snake.edge)
   }
 }

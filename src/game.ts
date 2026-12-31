@@ -47,11 +47,14 @@ export const PACES: Record<'calm' | 'normal' | 'rush', Pace> = {
 const spoken = (r: Road) => r.e ?? r.n ?? ''
 
 const START_LENGTH = 60
+/** Length gained per bite, and by all of them together: much more and clearing a big city is hopeless. */
 const GROWTH = 25
+const GROWTH_TOTAL = 1200
 const EAT_RADIUS = 11
-/** One bite per this many metres of street, and no two closer together than `FOOD_GAP`. */
+/** One bite per this many metres of street, and preferably `FOOD_GAP` apart, never closer than `MIN_GAP`. */
 const FOOD_SPACING = 450
 const FOOD_GAP = 70
+const MIN_GAP = 30
 /** How far back, in metres, the snake remembers where it has been. */
 const MEMORY = 800
 /** How far a requested turn is kept waiting for a junction that offers it. */
@@ -70,10 +73,14 @@ export class Game {
   target = START_LENGTH
   trail: TrailPiece[] = []
   eaten = 0
+  /** Metres gained with every bite. */
+  growth = GROWTH
+  /** Seconds played. */
+  time = 0
   /** Pending instruction: negative is left, positive is right, magnitude is "how far" round. */
   turn = 0
   boost = 1
-  /** Everything there is to eat right now. */
+  /** Everything that is left to eat. Nothing grows back: when it is all gone, the game is won. */
   foods: Food[] = []
   /** The bite that the pointer and the signs talk about: usually the nearest one ahead. */
   food!: Food
@@ -91,11 +98,22 @@ export class Game {
     this.cur = this.pickStart()
     this.pos = Math.min(4, this.g.edge(this.cur).len * 0.25)
     this.trail.push({ d: this.cur, from: this.pos, to: this.pos, s: 0 })
-    const n = Math.min(Math.max(Math.round(g.coreLength / FOOD_SPACING), 6), 200)
-    for (let i = 0; i < n; i++) this.placeFood(i ? 25 : 80, i ? Infinity : 260)
+    const length = g.foodEdges.reduce((t, id) => t + g.edges[id].len, 0)
+    const n = Math.min(Math.max(Math.round(length / FOOD_SPACING), 6), 200)
+    for (let i = 0; i < n; i++) this.placeFood(80, i ? Infinity : 260)
+    // In a tangle of lanes there may be too few such places. The snake stays short then anyway.
+    for (let i = this.foods.length; i < 6; i++) this.placeFood(80, Infinity, true)
+    this.growth = Math.min(GROWTH, GROWTH_TOTAL / this.foods.length)
     this.aim()
   }
 
+  get won(): boolean {
+    return !this.foods.length
+  }
+  /** How much there was to eat at the start. */
+  get total(): number {
+    return this.eaten + this.foods.length
+  }
   get speed() {
     return Math.min(this.pace.start + this.eaten * this.pace.perFood, this.pace.max) * this.boost
   }
@@ -131,8 +149,11 @@ export class Game {
     return best
   }
 
-  /** Adds a bite between `near` and `far` metres from the head, away from the others and the snake. */
-  private placeFood(near: number, far: number) {
+  /**
+   * Adds a bite between `near` and `far` metres from the head, away from the others and the snake.
+   * Everything has to be eaten, so none may lie where a long snake could not get out again.
+   */
+  private placeFood(near: number, far: number, anywhere = false) {
     const h = this.head
     let best: Food | null = null
     let score = -Infinity
@@ -148,12 +169,12 @@ export class Game {
       let gap = Infinity
       for (const f of this.foods) gap = Math.min(gap, dist(f.at, at))
       const s = Math.min(gap, FOOD_GAP) - Math.max(near - away, away - far, 0)
-      if (s <= score) continue
+      if (s <= score || !(anywhere || this.g.safe(id))) continue
       score = s
       best = { edge: id, t, at, kind: Math.floor(this.rnd() * 1e6), street: spoken(e.road) }
       if (s >= FOOD_GAP) break
     }
-    if (best) this.foods.push(best)
+    if (best && (score > MIN_GAP || !this.foods.length)) this.foods.push(best)
   }
 
   /** Picks the bite to point at. Sticks with the current one unless another is clearly better. */
@@ -359,8 +380,10 @@ export class Game {
   }
 
   update(dt: number) {
+    if (this.dead || this.won) return
+    this.time += dt
     let move = this.speed * dt
-    while (move > 0 && !this.dead) {
+    while (move > 0 && !this.dead && !this.won) {
       const e = this.g.edge(this.cur)
       // Short steps so that nothing is jumped over.
       const step = Math.min(move, 2, e.len - this.pos)
@@ -380,9 +403,8 @@ export class Game {
       const i = this.foods.findIndex((f) => dist(h, f.at) < EAT_RADIUS)
       if (i >= 0) {
         this.eaten++
-        this.target += GROWTH
+        this.target += this.growth
         const [f] = this.foods.splice(i, 1)
-        this.placeFood(120, Infinity)
         this.aim()
         this.onEat?.(f)
       }
