@@ -3,7 +3,7 @@ import type { Pt } from '../src/geo.ts'
 
 export const road = (pts: Pt[], extra: Partial<Road> = {}): Road => ({ p: encode(pts), k: 'residential', w: 7, ...extra })
 
-export function town(roads: Road[], size = 1000): CityData {
+export function town(roads: Road[], size = 1200): CityData {
   return { v: 1, lat: 51.5, lon: 0, size, osm: '', roads, areas: [], buildings: [], rails: [], streams: [], trees: [], pois: [] }
 }
 

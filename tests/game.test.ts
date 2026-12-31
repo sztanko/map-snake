@@ -5,7 +5,7 @@ import { Graph } from '../src/graph.ts'
 import type { Road } from '../src/citydata.ts'
 import { road, seeded, town } from './helpers.ts'
 
-const E = 500 // map border
+const E = 500 // far end of the test roads, well inside the map
 
 /** Puts a fresh snake on the road from `a` towards `b`. */
 function drive(roads: Road[], a: Pt, b: Pt) {
@@ -133,9 +133,9 @@ describe('rules of the road', () => {
   })
   test('roads that cross without a shared node do not meet', () => {
     const { game } = drive([road([[0, -E], [0, E]]), road([[-E, 0.5], [E, 0.5]], { bridge: 1 })], [0, -E], [0, E])
-    until(game, () => false)
-    expect(game.dead?.reason).toBe('border')
-    expect(game.head[1]).toBeCloseTo(E)
+    until(game, () => game.head[1] > E - 1)
+    expect(game.dead).toBeNull()
+    expect(game.head[0]).toBeCloseTo(0)
   })
 })
 
@@ -166,10 +166,23 @@ describe('roundabout', () => {
 })
 
 describe('endings', () => {
-  test('leaving the map is fatal', () => {
-    const { game } = drive(star, [0, -E], [0, 0])
-    until(game, () => false)
-    expect(game.dead?.reason).toBe('border')
+  test('roads that only lead off the map are closed', () => {
+    const B = 600 // map border
+    const g = new Graph(town([
+      road([[0, 0], [0, 100]]), road([[0, 100], [100, 100]]), road([[100, 100], [100, 0]]), road([[100, 0], [0, 0]]), // a block
+      road([[0, 0], [-200, 0]]), road([[-200, 0], [-B, 0]]), // on to the border in two steps
+      road([[100, 0], [300, 0]]), road([[300, 0], [B, 0]]), road([[300, 0], [300, 200]]), // same, but with a cul-de-sac on the way
+      road([[0, B], [0, 100]], { o: 1 }), // one-way in from outside
+    ]))
+    const open = g.edges.map((e) => !!(g.alive[e.id * 2] || g.alive[e.id * 2 + 1]))
+    expect(open).toEqual([true, true, true, true, false, false, true, false, true, false])
+    const game = new Game(g, PACES.rush, seeded(5))
+    const rnd = seeded(6)
+    until(game, () => {
+      if (rnd() < 0.01) game.steer(rnd() < 0.5 ? -1 : 1)
+      expect(Math.max(...game.head.map(Math.abs))).toBeLessThan(301)
+      return false
+    })
   })
   const block = [
     road([[0, 0], [0, 50]]), road([[0, 50], [50, 50]]), road([[50, 50], [50, 0]]), road([[50, 0], [0, 0]]),
@@ -187,7 +200,7 @@ describe('endings', () => {
   test('biting yourself is fatal, but only if you are long enough', () => {
     expect(lap(150).dead).toBeNull()
     const g = lap(230)
-    expect(g.dead?.reason).toBe('self')
+    expect(g.dead).not.toBeNull()
   })
 })
 

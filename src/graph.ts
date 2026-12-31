@@ -33,12 +33,14 @@ const MIN_NETWORK = 4000
 
 /**
  * Directed road graph. A directed edge is `edge.id * 2` along the geometry and `+ 1` against it.
- * The snake turns round only at dead ends. One-way streets that lead nowhere are closed.
+ * The snake turns round only at dead ends. Every road from which it could not come back is closed:
+ * those that only lead off the map, and one-way streets to nowhere.
  */
 export class Graph {
   edges: Edge[] = []
   nodes: Pt[] = []
-  isExit: boolean[] = []
+  /** Nodes on the map's edge, and those from where the road only goes on to it. Nothing turns round there. */
+  private offMap: boolean[] = []
   out: number[][] = []
   alive: boolean[] = []
   /** Edges that are the only way in and out of somewhere. The snake may pass itself there. */
@@ -58,6 +60,9 @@ export class Graph {
     this.findLone()
     this.prune()
     this.findCore()
+    this.alive = this.core.slice()
+    // Closed roads no longer count as a second way in.
+    this.findLone()
     this.findFoodEdges()
   }
 
@@ -90,7 +95,7 @@ export class Graph {
         id = this.nodes.length
         ids.set(k, id)
         this.nodes.push(p)
-        this.isExit.push(onBorder(p, rect, 0.11))
+        this.offMap.push(onBorder(p, rect, 0.11))
         this.out.push([])
       }
       return id
@@ -119,9 +124,8 @@ export class Graph {
   /** Directed edges that can follow `d`. Turning round is the only choice at a dead end, and no choice elsewhere. */
   next(d: number): number[] {
     const n = this.to(d)
-    if (this.isExit[n]) return []
     const on = this.out[n].filter((s) => s !== (d ^ 1) && this.alive[s])
-    if (on.length || !this.alive[d ^ 1] || !this.lone[d >> 1]) return on
+    if (on.length || this.offMap[n] || !this.alive[d ^ 1] || !this.lone[d >> 1]) return on
     // Stubs such as garage entrances would only add turnings nobody wants.
     const e = this.edge(d)
     return e.len >= (isSmall(e.road) ? 25 : 10) ? [d ^ 1] : on
@@ -213,6 +217,7 @@ export class Graph {
     this.lone = this.edges.map(() => false)
     const adj: [number, number][][] = this.nodes.map(() => [])
     for (const e of this.edges) {
+      if (!this.alive[e.id * 2] && !this.alive[e.id * 2 + 1]) continue
       adj[e.a].push([e.b, e.id])
       adj[e.b].push([e.a, e.id])
     }
@@ -243,13 +248,20 @@ export class Graph {
   }
 
   private prune() {
+    const edge = this.offMap.slice()
+    for (const e of this.edges) {
+      if (!edge[e.a] && !edge[e.b]) continue
+      this.offMap[e.a] = this.offMap[e.b] = true
+      this.alive[e.id * 2] = this.alive[e.id * 2 + 1] = false
+    }
     const incoming: number[][] = this.nodes.map(() => [])
     for (let d = 0; d < this.alive.length; d++) if (this.alive[d]) incoming[this.to(d)].push(d)
     const stack = [...this.alive.keys()].filter((d) => this.alive[d])
     while (stack.length) {
       const d = stack.pop()!
-      if (!this.alive[d] || this.isExit[this.to(d)] || this.next(d).length) continue
+      if (!this.alive[d] || this.next(d).length) continue
       this.alive[d] = false
+      if (this.offMap[this.to(d)]) this.offMap[this.from(d)] = true
       for (const p of incoming[this.from(d)]) if (this.alive[p]) stack.push(p)
     }
     // Neither can a road that nothing leads into.
@@ -257,7 +269,7 @@ export class Graph {
     while (back.length) {
       const d = back.pop()!
       const n = this.from(d)
-      if (!this.alive[d] || this.isExit[n] || incoming[n].some((p) => this.alive[p] && this.next(p).includes(d))) continue
+      if (!this.alive[d] || incoming[n].some((p) => this.alive[p] && this.next(p).includes(d))) continue
       this.alive[d] = false
       back.push(...this.out[this.to(d)].filter((s) => this.alive[s]))
     }

@@ -24,7 +24,7 @@ The snake follows the roads of a real city, gets longer with every meal, and mus
 - If the next junction has no road on that side, the turn waits for one that does. The blue line always shows where the snake will go.
 - A roundabout counts as one junction, and you can still change the exit while going round.
 - Small roads, tracks and pedestrian streets are open too. At a dead end the snake turns round, and on a road that is the only way in and out it can slip past itself.
-- Grey streets are closed: private roads, very short stubs, one-way streets that lead nowhere, and footpaths (except in places like Venice).
+- Grey streets are closed: roads that only lead off the map, private roads, very short stubs, one-way streets that lead nowhere, and footpaths (except in places like Venice).
 - Roads that cross on a bridge or in a tunnel do not touch.
 
 ## Cities

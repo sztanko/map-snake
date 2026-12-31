@@ -11,7 +11,8 @@ export interface Food {
   street: string
 }
 
-export type Death = { reason: 'self' | 'border'; street: string }
+/** The snake bit itself, on this street. */
+export type Death = { street: string }
 
 export interface Plan {
   /** Points from the head to just past the next decision. */
@@ -303,10 +304,6 @@ export class Game {
     if (next === undefined) {
       this.circle = null
       const opts = g.options(this.cur)
-      if (!opts.length) {
-        this.dead = { reason: 'border', street: this.street }
-        return
-      }
       const c = this.choose(this.cur, opts, this.turn)
       this.turn = c.turn
       const path = opts[c.i].path
@@ -322,7 +319,7 @@ export class Game {
       const p = this.trail[i]
       if (p.s <= tail) break
       if (g.from(p.d) === node) {
-        this.dead = { reason: 'self', street: this.street }
+        this.dead = { street: this.street }
         return
       }
     }
@@ -376,7 +373,7 @@ export class Game {
       const a = this.cur & 1 ? e.len - this.pos : before
       const b = this.cur & 1 ? e.len - before : this.pos
       if (step > 0 && !this.g.lone[e.id] && this.occupied(e.id, a, b, true)) {
-        this.dead = { reason: 'self', street: this.street }
+        this.dead = { street: this.street }
         break
       }
       const h = this.head

@@ -23,6 +23,15 @@ export const citySuite = (part: number) => describe.each(PRESETS.filter((_, i) =
     expect(g.foodEdges.length).toBeGreaterThan(200)
   })
 
+  test('every open road can be left again, and none touches the edge of the map', () => {
+    const edge = preset.size / 2 - 0.2
+    g.alive.forEach((on, d) => {
+      if (!on) return
+      expect(g.next(d).length).toBeGreaterThan(0)
+      for (const p of [g.at(d, 0), g.at(d, 1e9)]) expect(Math.max(Math.abs(p[0]), Math.abs(p[1]))).toBeLessThan(edge)
+    })
+  })
+
   test('the autopilot reaches food and obeys one-way streets', () => {
     let eaten = 0
     for (let seed = 0; seed < 3; seed++) {

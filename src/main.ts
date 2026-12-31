@@ -219,11 +219,7 @@ function finish() {
   const best = Math.max(old, g.eaten)
   if (g.eaten > old) store.set(bestKey(place.id), String(g.eaten))
   const on = g.dead!.street ? ` on ${g.dead!.street}` : ''
-  $('over-title').textContent = g.dead!.reason === 'border' ? 'You left the map' : 'You bit yourself'
-  $('over-text').textContent =
-    g.dead!.reason === 'border'
-      ? `The snake slithered over the edge of ${place.name}${on}.`
-      : `The snake ran into its own body${on}.`
+  $('over-text').textContent = `The snake ran into its own body${on}.`
   if (g.eaten > old && old > 0) $('over-text').textContent += ' That is a new best!'
   $('o-eaten').textContent = String(g.eaten)
   $('o-length').textContent = metres(g.target)
