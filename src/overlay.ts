@@ -16,6 +16,8 @@ export class Overlay {
   private h = 0
   private scaleA = 1
   private scaleB = 0
+  /** Where the camera looks from: see `inFront`. */
+  private eye = { at: [0, 0] as Pt, up: [0, 1] as Pt, fall: 0 }
   /** Meals travelling down the body, as distance travelled when eaten. */
   private lumps: number[] = []
 
@@ -64,6 +66,17 @@ export class Overlay {
     const q = probe([at[0] - up[0] * 30, at[1] - up[1] * 30])
     this.scaleB = Math.abs(q.y - p.y) > 1 ? (q.k - p.k) / (q.y - p.y) : 0
     this.scaleA = p.k - this.scaleB * p.y
+    // Distance from a tilted camera changes evenly along the ground, and size is one over it.
+    this.eye = { at, up, fall: (1 - p.k / q.k) / 30 }
+  }
+
+  /**
+   * Is this place clearly in front of the camera? Behind it, projecting turns everything upside down
+   * and enormous. Distances are relative to that of the snake's head, which is 1.
+   */
+  private inFront(p: Pt): boolean {
+    const { at, up, fall } = this.eye
+    return 1 + ((p[0] - at[0]) * up[0] + (p[1] - at[1]) * up[1]) * fall > 0.3
   }
 
   draw(game: Game, theme: Theme, time: number, opts: { menu: string[]; guide: boolean; pointer: boolean; inset: Inset }) {
@@ -74,6 +87,7 @@ export class Overlay {
     const icon = (f: Food) => opts.menu[f.kind % opts.menu.length]
     // Far to near, so that closer ones overlap those behind them.
     game.foods
+      .filter((f) => this.inFront(f.at))
       .map((f) => ({ f, p: this.screen(f.at) }))
       .sort((a, b) => a.p[1] - b.p[1])
       .forEach(({ f, p }) => this.drawFood(p, icon(f), time + (f.kind % 97) / 13, f === game.food))
@@ -85,7 +99,7 @@ export class Overlay {
     const c = this.c
     const plan = game.plan()
     if (plan.turnAt < 0) return
-    const pts = plan.pts.map((p) => this.screen(p))
+    const pts = plan.pts.filter((p) => this.inFront(p)).map((p) => this.screen(p))
     if (pts.length < 2) return
     const k = this.scale(pts[pts.length - 1][1])
     const width = Math.max(3.2 * k, 5)
@@ -251,7 +265,10 @@ export class Overlay {
       const taper = Math.min(1, 0.18 + (L - q.back) / Math.min(38, L * 0.6 + 1))
       let fat = 1
       for (const l of this.lumps) fat += 0.45 * Math.exp(-(((q.back - (game.s - l) * 2.2) / 6) ** 2))
-      return { x, y, r: Math.max(3.3 * this.scale(y), 4.6) * taper * fat, tunnel: q.tunnel, back: q.back }
+      const r = Math.max(3.3 * this.scale(y), 4.6) * taper * fat
+      const m = r * 2 + 20
+      const seen = this.inFront(q.p) && x > -m && y > -m && x < this.w + m && y < this.h + m
+      return { x, y, r, tunnel: q.tunnel, back: q.back, seen }
     })
 
     const { snake } = theme
@@ -263,7 +280,7 @@ export class Overlay {
       for (let i = body.length - 1; i > 0; i--) {
         const a = body[i]
         const b = body[i - 1]
-        if (a.tunnel && b.tunnel) continue
+        if (!a.seen || !b.seen || (a.tunnel && b.tunnel)) continue
         c.lineWidth = Math.max((a.r + b.r) * 1 + grow * 2, 1)
         c.beginPath()
         c.moveTo(a.x + dx, a.y + dy)
@@ -278,7 +295,7 @@ export class Overlay {
     c.lineWidth = body[0].r * 1.1
     c.beginPath()
     for (let i = 1; i < body.length; i++) {
-      if (!body[i].tunnel || !body[i - 1].tunnel) continue
+      if (!body[i].seen || !body[i - 1].seen || !body[i].tunnel || !body[i - 1].tunnel) continue
       c.moveTo(body[i - 1].x, body[i - 1].y)
       c.lineTo(body[i].x, body[i].y)
     }
@@ -301,7 +318,7 @@ export class Overlay {
     c.globalAlpha = 0.85
     c.strokeStyle = snake.back
     for (let i = body.length - 1; i > 0; i--) {
-      if (body[i].tunnel && body[i - 1].tunnel) continue
+      if (!body[i].seen || !body[i - 1].seen || (body[i].tunnel && body[i - 1].tunnel)) continue
       c.lineWidth = Math.max((body[i].r + body[i - 1].r) * 0.45, 0.5)
       c.beginPath()
       c.moveTo(body[i].x, body[i].y)
@@ -318,7 +335,7 @@ export class Overlay {
       if (station === prev) continue
       prev = station
       const b = body[i]
-      if (b.tunnel || b.back < 7 || b.r < 3) continue
+      if (!b.seen || b.tunnel || b.back < 7 || b.r < 3) continue
       const a = Math.atan2(body[i - 1].y - body[i + 1].y, body[i - 1].x - body[i + 1].x)
       const s = b.r * 0.72
       c.save()
