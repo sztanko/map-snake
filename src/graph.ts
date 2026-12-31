@@ -22,16 +22,18 @@ export interface Option {
 }
 
 const TIERS: Set<string>[] = [
-  new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'road', 'busway']),
-  new Set(['service', 'pedestrian']),
-  new Set(['footway', 'path', 'steps', 'cycleway', 'track', 'bridleway']),
+  new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'road', 'busway',
+    'service', 'pedestrian', 'track']),
+  new Set(['footway', 'path', 'steps', 'cycleway', 'bridleway']),
 ]
-/** Below this many metres of connected road we open up smaller ways too (think Venice). */
+/** Yards, alleys and farm tracks: open to the snake, but not where a game should start. */
+export const isSmall = (r: Road) => r.k === 'service' || r.k === 'track'
+/** Below this many metres of connected road we open up footpaths too (think Venice). */
 const MIN_NETWORK = 4000
 
 /**
  * Directed road graph. A directed edge is `edge.id * 2` along the geometry and `+ 1` against it.
- * U-turns are never allowed, so roads that force one (dead ends) are closed.
+ * The snake turns round only at dead ends. One-way streets that lead nowhere are closed.
  */
 export class Graph {
   edges: Edge[] = []
@@ -39,7 +41,9 @@ export class Graph {
   isExit: boolean[] = []
   out: number[][] = []
   alive: boolean[] = []
-  /** Undirected edges where food may appear: well connected, with no way to get trapped. */
+  /** Edges that are the only way in and out of somewhere. The snake may pass itself there. */
+  lone: boolean[] = []
+  /** Undirected edges where food may appear: those the snake can reach and leave again. */
   foodEdges: number[] = []
   /** Directed edges in the largest strongly connected component. */
   core: boolean[] = []
@@ -51,6 +55,7 @@ export class Graph {
     this.city = city
     this.tier = tier
     this.build()
+    this.findLone()
     this.prune()
     this.findCore()
     this.findFoodEdges()
@@ -111,11 +116,15 @@ export class Graph {
   from = (d: number) => (d & 1 ? this.edge(d).b : this.edge(d).a)
   to = (d: number) => (d & 1 ? this.edge(d).a : this.edge(d).b)
 
-  /** Directed edges that can follow `d`, without U-turns. */
+  /** Directed edges that can follow `d`. Turning round is the only choice at a dead end, and no choice elsewhere. */
   next(d: number): number[] {
     const n = this.to(d)
     if (this.isExit[n]) return []
-    return this.out[n].filter((s) => s !== (d ^ 1) && this.alive[s])
+    const on = this.out[n].filter((s) => s !== (d ^ 1) && this.alive[s])
+    if (on.length || !this.alive[d ^ 1] || !this.lone[d >> 1]) return on
+    // Stubs such as garage entrances would only add turnings nobody wants.
+    const e = this.edge(d)
+    return e.len >= (isSmall(e.road) ? 25 : 10) ? [d ^ 1] : on
   }
 
   /** Point at `t` metres along directed edge `d`. */
@@ -199,6 +208,40 @@ export class Graph {
     return best
   }
 
+  /** Bridges of the undirected graph, found with an iterative depth-first search. */
+  private findLone() {
+    this.lone = this.edges.map(() => false)
+    const adj: [number, number][][] = this.nodes.map(() => [])
+    for (const e of this.edges) {
+      adj[e.a].push([e.b, e.id])
+      adj[e.b].push([e.a, e.id])
+    }
+    const depth = new Int32Array(this.nodes.length).fill(-1)
+    const low = new Int32Array(this.nodes.length)
+    for (let root = 0; root < this.nodes.length; root++) {
+      if (depth[root] >= 0) continue
+      depth[root] = low[root] = 0
+      const work = [{ n: root, via: -1, i: 0 }]
+      while (work.length) {
+        const f = work[work.length - 1]
+        if (f.i < adj[f.n].length) {
+          const [m, e] = adj[f.n][f.i++]
+          if (e === f.via) continue
+          if (depth[m] < 0) {
+            depth[m] = low[m] = depth[f.n] + 1
+            work.push({ n: m, via: e, i: 0 })
+          } else low[f.n] = Math.min(low[f.n], depth[m])
+          continue
+        }
+        work.pop()
+        if (!work.length) continue
+        const p = work[work.length - 1].n
+        low[p] = Math.min(low[p], low[f.n])
+        if (low[f.n] > depth[p]) this.lone[f.via] = true
+      }
+    }
+  }
+
   private prune() {
     const incoming: number[][] = this.nodes.map(() => [])
     for (let d = 0; d < this.alive.length; d++) if (this.alive[d]) incoming[this.to(d)].push(d)
@@ -209,12 +252,12 @@ export class Graph {
       this.alive[d] = false
       for (const p of incoming[this.from(d)]) if (this.alive[p]) stack.push(p)
     }
-    // The way out of a dead end can never be driven either.
+    // Neither can a road that nothing leads into.
     const back = [...this.alive.keys()].filter((d) => this.alive[d])
     while (back.length) {
       const d = back.pop()!
       const n = this.from(d)
-      if (!this.alive[d] || this.isExit[n] || incoming[n].some((p) => p !== (d ^ 1) && this.alive[p])) continue
+      if (!this.alive[d] || this.isExit[n] || incoming[n].some((p) => this.alive[p] && this.next(p).includes(d))) continue
       this.alive[d] = false
       back.push(...this.out[this.to(d)].filter((s) => this.alive[s]))
     }
@@ -272,69 +315,10 @@ export class Graph {
     this.coreLength = [...new Set(best.map((d) => d >> 1))].reduce((t, e) => t + this.edges[e].len, 0)
   }
 
-  /** Skips roads behind a bottleneck: a long snake that enters could only bite itself on the way out. */
   private findFoodEdges() {
-    const use = this.edges.map((_, i) => this.core[i * 2] || this.core[i * 2 + 1])
-    const adj: [number, number][][] = this.nodes.map(() => [])
-    let total = 0
-    this.edges.forEach((e, i) => {
-      if (!use[i]) return
-      adj[e.a].push([e.b, i])
-      adj[e.b].push([e.a, i])
-      total += e.len
-    })
-    const depth = new Int32Array(this.nodes.length).fill(-1)
-    const low = new Int32Array(this.nodes.length)
-    const below = new Float64Array(this.nodes.length)
-    const parent = new Int32Array(this.nodes.length).fill(-1)
-    const cut: { child: number; edge: number }[] = []
-    const root = this.nodes.findIndex((_, i) => adj[i].length > 0)
-    if (root < 0) return
-    const work = [{ n: root, via: -1, i: 0 }]
-    depth[root] = low[root] = 0
-    while (work.length) {
-      const f = work[work.length - 1]
-      if (f.i < adj[f.n].length) {
-        const [m, e] = adj[f.n][f.i++]
-        if (e === f.via) continue
-        if (depth[m] < 0) {
-          depth[m] = low[m] = depth[f.n] + 1
-          parent[m] = f.n
-          work.push({ n: m, via: e, i: 0 })
-        } else low[f.n] = Math.min(low[f.n], depth[m])
-        if (depth[m] < depth[f.n]) below[f.n] += this.edges[e].len
-        continue
-      }
-      work.pop()
-      if (f.via >= 0) {
-        const p = parent[f.n]
-        low[p] = Math.min(low[p], low[f.n])
-        if (low[f.n] > depth[p]) cut.push({ child: f.n, edge: f.via })
-        below[p] += below[f.n] + this.edges[f.via].len
-      }
-    }
-    const banned = new Set<number>()
-    for (const { child, edge } of cut) {
-      const side = below[child]
-      const small = Math.min(side, total - side)
-      if (small > total * 0.2) continue
-      banned.add(edge)
-      // Flood the smaller side.
-      const start = side <= total - side ? child : parent[child]
-      const seen = new Set([start])
-      const q = [start]
-      while (q.length)
-        for (const [m, e] of adj[q.pop()!]) {
-          if (e === edge) continue
-          banned.add(e)
-          if (!seen.has(m)) {
-            seen.add(m)
-            q.push(m)
-          }
-        }
-    }
-    const ok = this.edges.filter((e) => use[e.id] && !banned.has(e.id) && e.len > 8 && !e.road.tunnel).map((e) => e.id)
-    this.foodEdges = ok.length > 20 ? ok : this.edges.filter((e) => use[e.id]).map((e) => e.id)
+    const use = this.edges.filter((e) => this.core[e.id * 2] || this.core[e.id * 2 + 1])
+    const ok = use.filter((e) => e.len > 8 && !e.road.tunnel)
+    this.foodEdges = (ok.length > 20 ? ok : use).map((e) => e.id)
   }
 
   /**

@@ -23,7 +23,8 @@ The snake follows the roads of a real city, gets longer with every meal, and mus
 - One press takes the first road on that side. Press twice for the second road round, three times for the third.
 - If the next junction has no road on that side, the turn waits for one that does. The blue line always shows where the snake will go.
 - A roundabout counts as one junction, and you can still change the exit while going round.
-- Grey streets are closed: pedestrian areas, service roads, private roads and dead ends.
+- Small roads, tracks and pedestrian streets are open too. At a dead end the snake turns round, and on a road that is the only way in and out it can slip past itself.
+- Grey streets are closed: private roads, very short stubs, one-way streets that lead nowhere, and footpaths (except in places like Venice).
 - Roads that cross on a bridge or in a tunnel do not touch.
 
 ## Cities
@@ -36,7 +37,7 @@ There is no backend.
 
 - `src/osm.ts` turns OpenStreetMap data into a compact, clipped square: roads with widths in metres, buildings, parks, water, trees and labels.
 - `src/request.ts` keeps downloads small: it first measures an area, then asks only for the detail that fits.
-- `src/graph.ts` builds a directed road graph, closes dead ends and finds the well-connected part of the city where food may appear.
+- `src/graph.ts` builds a directed road graph, handles dead ends and finds the connected part of the city where food may appear.
 - `src/game.ts` is the whole game without any rendering.
 - `src/mapstyle.ts` draws the city with [MapLibre GL JS](https://maplibre.org/), and `src/overlay.ts` draws the snake on top.
 

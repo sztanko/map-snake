@@ -1,5 +1,5 @@
 import type { Road } from './citydata.ts'
-import type { Graph, Option } from './graph.ts'
+import { isSmall, type Graph, type Option } from './graph.ts'
 import { dist, type Pt } from './geo.ts'
 
 export interface Food {
@@ -51,6 +51,8 @@ const EAT_RADIUS = 11
 /** One bite per this many metres of street, and no two closer together than `FOOD_GAP`. */
 const FOOD_SPACING = 450
 const FOOD_GAP = 70
+/** How far back, in metres, the snake remembers where it has been. */
+const MEMORY = 800
 /** How far a requested turn is kept waiting for a junction that offers it. */
 const HOLD_LIMIT = 700
 
@@ -118,7 +120,7 @@ export class Game {
       const e = this.g.edge(d)
       if (e.road.r || e.road.tunnel || e.road.link) continue
       const [x, y] = this.g.at(d, 0)
-      const s = -Math.hypot(x, y) / half + Math.min(e.len, 120) / 200 + Math.min(e.road.w, 14) / 40 + (e.road.n ? 0.2 : 0) + this.rnd() * 0.3
+      const s = -Math.hypot(x, y) / half + Math.min(e.len, 120) / 200 + Math.min(e.road.w, 14) / 40 + (e.road.n ? 0.2 : 0) - (this.g.lone[e.id] ? 0.5 : 0) - (isSmall(e.road) ? 0.4 : 0) + this.rnd() * 0.3
       if (s > score) {
         score = s
         best = d
@@ -136,6 +138,8 @@ export class Game {
     for (let i = 0; i < 60; i++) {
       const id = this.g.foodEdges[Math.floor(this.rnd() * this.g.foodEdges.length)]
       const e = this.g.edges[id]
+      // Most of it belongs on proper streets, or yards and alleys would get nearly everything.
+      if (isSmall(e.road) && this.rnd() < 0.6) continue
       const t = e.len * (0.2 + this.rnd() * 0.6)
       if (this.occupied(id, t - 12, t + 12)) continue
       const at = this.g.at(id * 2, t)
@@ -194,16 +198,39 @@ export class Game {
     )
   }
 
-  /** Resolves an instruction at a junction. `turn` is what stays pending afterwards. */
-  private choose(d: number, opts: Option[], turn: number): { i: number; side: number; turn: number } {
+  /**
+   * Without instructions the snake goes straight on. Only when it comes back from a place with a
+   * single way in does it prefer a road it has not just used, where its own body may still lie.
+   */
+  private defaultWay(d: number, opts: Option[], walk: TrailPiece[]): number {
     const mid = this.g.straight(d, opts)
-    if (turn === 0) return { i: mid, side: 0, turn: 0 }
+    if (opts.length < 2) return mid
+    const last = walk[walk.length - 1] ?? this.trail[this.trail.length - 1]
+    const since = last.s + last.to - last.from - MEMORY
+    const recent = (e: number) => [...this.trail, ...walk].some((p) => p.d === e && p.s + p.to - p.from > since)
+    const cameBy = (e: number) => this.g.lone[e >> 1] && recent(e ^ 1)
+    if (!cameBy(d) && !opts.some((o) => cameBy(o.path[0]))) return mid
+    const fresh = (o: Option) => !recent(o.path[0]) && !recent(o.path[0] ^ 1)
+    // Out of a loop, the way back is the road it came by; otherwise anywhere new will do.
+    const good = opts.map((o) => fresh(o) || (!cameBy(d) && cameBy(o.path[0])))
+    if (good[mid]) return mid
+    let best = mid
+    opts.forEach((o, i) => {
+      if (good[i] && (best === mid || Math.abs(o.angle) < Math.abs(opts[best].angle))) best = i
+    })
+    return best
+  }
+
+  /** Resolves an instruction at a junction reached by way of `walk`. `turn` is what stays pending afterwards. */
+  private choose(d: number, opts: Option[], turn: number, walk: TrailPiece[] = []): { i: number; side: number; turn: number } {
+    if (turn === 0) return { i: this.defaultWay(d, opts, walk), side: 0, turn: 0 }
+    const mid = this.g.straight(d, opts)
     const dir = Math.sign(turn)
     const room = dir < 0 ? mid : opts.length - 1 - mid
     if (room > 0) return { i: mid + dir * Math.min(Math.abs(turn), room), side: turn, turn: 0 }
     // The road itself bends that way at this junction, which is what was asked for.
     if (opts.length > 1 && opts[mid].angle * dir > 40) return { i: mid, side: turn, turn: 0 }
-    return { i: mid, side: 0, turn }
+    return { i: this.defaultWay(d, opts, walk), side: 0, turn }
   }
 
   /** What the snake is going to do next, for drawing the guide line. */
@@ -217,6 +244,7 @@ export class Game {
     let d = this.cur
     let t = this.pos
     let turn = this.turn
+    const walk: TrailPiece[] = []
     const queue = this.queue.slice()
     const committed = queue.length > 0
     const push = (from: number, to: number) => {
@@ -224,6 +252,7 @@ export class Game {
       const marks = d & 1 ? e.cum.map((c) => e.len - c).reverse() : e.cum
       for (const m of marks) if (m > from && m < to) pts.push(g.at(d, m))
       pts.push(g.at(d, to))
+      walk.push({ d, from, to, s: this.s + total })
       total += to - from
     }
     for (let hops = 0; hops < 60; hops++) {
@@ -244,7 +273,7 @@ export class Game {
       } else {
         const opts = g.options(d)
         if (!opts.length) break
-        const c = this.choose(d, opts, turn)
+        const c = this.choose(d, opts, turn, walk)
         const held = turn
         turn = c.turn
         const path = opts[c.i].path
@@ -288,7 +317,8 @@ export class Game {
     const node = g.from(next)
     const tail = this.s - this.length
     // Skip the newest piece: it ends at this node by definition.
-    for (let i = this.trail.length - 1; i >= 1; i--) {
+    const passing = g.lone[this.cur >> 1] || g.lone[next >> 1]
+    for (let i = this.trail.length - 1; i >= 1 && !passing; i--) {
       const p = this.trail[i]
       if (p.s <= tail) break
       if (g.from(p.d) === node) {
@@ -306,10 +336,10 @@ export class Game {
   /** Follows the shortest route to the food; used for the demo behind the menu. */
   private autoStep(): number | undefined {
     const g = this.g
-    const { cost, prev } = g.route(this.cur, (d) => this.occupied(d >> 1, 0, g.edge(d).len), this.food.edge)
+    const { cost, prev } = g.route(this.cur, (d) => !g.lone[d >> 1] && this.occupied(d >> 1, 0, g.edge(d).len), this.food.edge)
     const id = this.food.edge
     let d = cost[id * 2] <= cost[id * 2 + 1] ? id * 2 : id * 2 + 1
-    if (!Number.isFinite(cost[d])) return g.next(this.cur).find((s) => g.core[s] && !this.occupied(s >> 1, 0, g.edge(s).len))
+    if (!Number.isFinite(cost[d])) return g.next(this.cur).find((s) => g.core[s] && (g.lone[s >> 1] || !this.occupied(s >> 1, 0, g.edge(s).len)))
     while (prev[d] !== this.cur) d = prev[d]
     return d
   }
@@ -345,7 +375,7 @@ export class Game {
       move -= step
       const a = this.cur & 1 ? e.len - this.pos : before
       const b = this.cur & 1 ? e.len - before : this.pos
-      if (step > 0 && this.occupied(e.id, a, b, true)) {
+      if (step > 0 && !this.g.lone[e.id] && this.occupied(e.id, a, b, true)) {
         this.dead = { reason: 'self', street: this.street }
         break
       }
@@ -363,8 +393,8 @@ export class Game {
       else if (step === 0) break
     }
     if (!this.autopilot) this.aim()
-    const tail = this.s - this.length
-    while (this.trail.length > 1 && this.trail[1].s < tail - 5) this.trail.shift()
+    const tail = Math.min(this.s - this.length - 5, this.s - MEMORY)
+    while (this.trail.length > 1 && this.trail[1].s < tail) this.trail.shift()
   }
 
   /** Point on the body, `back` metres behind the head. */

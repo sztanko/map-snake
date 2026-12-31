@@ -106,9 +106,30 @@ describe('rules of the road', () => {
     game.steer(1)
     expect(exitOf(game)).toEqual([-E, 0])
   })
-  test('dead ends are closed', () => {
-    const g = new Graph(town([road([[0, -E], [0, 0]]), road([[0, 0], [0, E]]), road([[0, 0], [100, 0]]), road([[100, 0], [200, 0]])]))
-    expect(g.edges.filter((e) => !g.alive[e.id * 2] && !g.alive[e.id * 2 + 1]).length).toBe(2)
+  const lane = (len: number, k = 'residential') => [road([[0, -E], [0, 0]]), road([[0, 0], [0, E]]), road([[0, 0], [len, 0]], { k })]
+  test('the snake turns round at a dead end, however long it is', () => {
+    const { game } = drive(lane(100), [0, -E], [0, 0])
+    game.target = 400
+    until(game, () => game.head[1] > -50)
+    game.steer(1)
+    until(game, () => game.head[0] > 99)
+    until(game, () => game.head[0] < 1)
+    expect(game.dead).toBeNull()
+    // Its own body still lies to the left (south), so with no instruction it takes the free side.
+    until(game, () => Math.abs(game.head[1]) > 50)
+    expect(game.dead).toBeNull()
+    expect(game.head[1]).toBeGreaterThan(50)
+  })
+  test('small roads are open, except for stubs and one-way roads to nowhere', () => {
+    const open = (roads: Road[]) => {
+      const g = new Graph(town(roads))
+      return !!(g.alive[4] || g.alive[5])
+    }
+    expect(open(lane(100, 'service'))).toBe(true)
+    expect(open(lane(100, 'track'))).toBe(true)
+    expect(open(lane(15, 'service'))).toBe(false)
+    expect(open([...lane(100).slice(0, 2), road([[0, 0], [100, 0]], { o: 1 })])).toBe(false)
+    expect(open(lane(100, 'footway'))).toBe(false)
   })
   test('roads that cross without a shared node do not meet', () => {
     const { game } = drive([road([[0, -E], [0, E]]), road([[-E, 0.5], [E, 0.5]], { bridge: 1 })], [0, -E], [0, E])
