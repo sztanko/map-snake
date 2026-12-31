@@ -1,0 +1,171 @@
+import { describe, expect, test } from 'vitest'
+import type { Pt } from '../src/geo.ts'
+import { Game, PACES } from '../src/game.ts'
+import { Graph } from '../src/graph.ts'
+import type { Road } from '../src/citydata.ts'
+import { road, seeded, town } from './helpers.ts'
+
+const E = 500 // map border
+
+/** Puts a fresh snake on the road from `a` towards `b`. */
+function drive(roads: Road[], a: Pt, b: Pt) {
+  const g = new Graph(town(roads))
+  g.core.fill(true)
+  g.foodEdges = g.edges.map((e) => e.id)
+  const game = new Game(g, PACES.normal, seeded(1))
+  const d = g.alive.findIndex((_, i) => g.alive[i] && same(g.at(i, 0), a) && same(g.at(i, 1e9), b))
+  expect(d).toBeGreaterThanOrEqual(0)
+  game.cur = d
+  game.pos = 1
+  game.trail = [{ d, from: 1, to: 1, s: 0 }]
+  game.food = { ...game.food, at: [9999, 9999] }
+  return { g, game }
+}
+const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.2
+function until(game: Game, stop: () => boolean) {
+  for (let i = 0; i < 20000 && !game.dead && !stop(); i++) game.update(0.01)
+}
+/** Coordinates of the far end of the road taken after the first junction. */
+function exitOf(game: Game) {
+  const first = game.cur
+  until(game, () => game.cur !== first)
+  return game.g.at(game.cur, 1e9).map(Math.round)
+}
+
+// Five-way junction at the origin; the snake arrives from the south.
+const star = [
+  road([[0, -E], [0, 0]]),
+  road([[0, 0], [0, E]]), // straight on
+  road([[0, 0], [300, E]]), // slight right
+  road([[0, 0], [E, 0]]), // right
+  road([[0, 0], [-E, 0]]), // left
+]
+
+describe('steering', () => {
+  const go = (...dirs: (-1 | 1)[]) => {
+    const { game } = drive(star, [0, -E], [0, 0])
+    dirs.forEach((d) => game.steer(d))
+    return exitOf(game)
+  }
+  test('goes straight by default', () => expect(go()).toEqual([0, E]))
+  test('one press takes the first road on that side', () => {
+    expect(go(1)).toEqual([300, E])
+    expect(go(-1)).toEqual([-E, 0])
+  })
+  test('two presses take the next one round, more are clamped', () => {
+    expect(go(1, 1)).toEqual([E, 0])
+    expect(go(1, 1, 1, 1)).toEqual([E, 0])
+  })
+  test('the opposite key cancels', () => expect(go(1, -1)).toEqual([0, E]))
+
+  test('a turn waits for a junction that offers it', () => {
+    const { game } = drive(
+      [
+        road([[0, -E], [0, -200]]), road([[0, -200], [0, 0]]), road([[0, 0], [0, E]]),
+        road([[0, -200], [-E, -200]]), road([[0, 0], [E, 0]]),
+      ],
+      [0, -E], [0, -200],
+    )
+    game.steer(1)
+    until(game, () => game.head[1] > -100)
+    expect(game.turn).toBe(1)
+    until(game, () => game.head[0] > 50)
+    expect(game.dead).toBeNull()
+    expect(game.turn).toBe(0)
+  })
+
+  test('at a T-junction both sides are reachable', () => {
+    const t = [road([[0, -E], [0, 0]]), road([[0, 0], [E, 0]]), road([[0, 0], [-E, 0]])]
+    for (const dir of [-1, 1] as const) {
+      const { game } = drive(t, [0, -E], [0, 0])
+      game.steer(dir)
+      expect(exitOf(game)).toEqual([dir * E, 0])
+      expect(game.turn).toBe(0)
+    }
+  })
+
+  test('the guide line shows the road that is then taken', () => {
+    for (const n of [-1, 0, 1, 2]) {
+      const { game } = drive(star, [0, -E], [0, 0])
+      for (let i = 0; i < Math.abs(n); i++) game.steer(n < 0 ? -1 : 1)
+      const plan = game.plan()
+      const tip = plan.pts[plan.pts.length - 1]
+      expect(plan.turnAt).toBeCloseTo(499, 0)
+      const [x, y] = exitOf(game)
+      expect(Math.atan2(tip[1], tip[0])).toBeCloseTo(Math.atan2(y, x), 1)
+    }
+  })
+})
+
+describe('rules of the road', () => {
+  test('never enters a one-way street from the wrong end', () => {
+    const { game } = drive(
+      [road([[0, -E], [0, 0]]), road([[E, 0], [0, 0]], { o: 1 }), road([[0, 0], [-E, 0]])],
+      [0, -E], [0, 0],
+    )
+    game.steer(1)
+    expect(exitOf(game)).toEqual([-E, 0])
+  })
+  test('dead ends are closed', () => {
+    const g = new Graph(town([road([[0, -E], [0, 0]]), road([[0, 0], [0, E]]), road([[0, 0], [100, 0]]), road([[100, 0], [200, 0]])]))
+    expect(g.edges.filter((e) => !g.alive[e.id * 2] && !g.alive[e.id * 2 + 1]).length).toBe(2)
+  })
+  test('roads that cross without a shared node do not meet', () => {
+    const { game } = drive([road([[0, -E], [0, E]]), road([[-E, 0.5], [E, 0.5]], { bridge: 1 })], [0, -E], [0, E])
+    until(game, () => false)
+    expect(game.dead?.reason).toBe('border')
+    expect(game.head[1]).toBeCloseTo(E)
+  })
+})
+
+describe('roundabout', () => {
+  const ring = (cw: boolean) => {
+    const c: Pt[] = [[0, -30], [30, 0], [0, 30], [-30, 0]]
+    const order = cw ? [0, 3, 2, 1, 0] : [0, 1, 2, 3, 0]
+    return [
+      road(order.map((i) => c[i]), { r: 1, o: 1 }),
+      road([[0, -E], [0, -30]]), road([[30, 0], [E, 0]]), road([[0, 30], [0, E]]), road([[-30, 0], [-E, 0]]),
+    ]
+  }
+  for (const cw of [false, true])
+    for (const [dir, want] of [[0, [0, E]], [1, [E, 0]], [-1, [-E, 0]]] as const)
+      test(`${cw ? 'clockwise' : 'anticlockwise'}: ${dir}`, () => {
+        const { game, g } = drive(ring(cw), [0, -E], [0, -30])
+        if (dir) game.steer(dir)
+        until(game, () => game.s > 480 && !g.edge(game.cur).road.r)
+        expect(g.at(game.cur, 1e9).map(Math.round)).toEqual(want)
+      })
+  test('the exit can still be changed while circling', () => {
+    const { game, g } = drive(ring(false), [0, -E], [0, -30])
+    until(game, () => !!g.edge(game.cur).road.r)
+    game.steer(-1)
+    until(game, () => !g.edge(game.cur).road.r)
+    expect(g.at(game.cur, 1e9).map(Math.round)).toEqual([-E, 0])
+  })
+})
+
+describe('endings', () => {
+  test('leaving the map is fatal', () => {
+    const { game } = drive(star, [0, -E], [0, 0])
+    until(game, () => false)
+    expect(game.dead?.reason).toBe('border')
+  })
+  const block = [
+    road([[0, 0], [0, 50]]), road([[0, 50], [50, 50]]), road([[50, 50], [50, 0]]), road([[50, 0], [0, 0]]),
+    road([[0, 50], [0, E]]), road([[0, -E], [0, 0]]),
+  ]
+  const lap = (length: number) => {
+    const { game } = drive(block, [0, 0], [0, 50])
+    game.target = length
+    for (let i = 0; i < 4000 && !game.dead && game.s < 520; i++) {
+      if (game.turn === 0) game.steer(1)
+      game.update(0.01)
+    }
+    return game
+  }
+  test('biting yourself is fatal, but only if you are long enough', () => {
+    expect(lap(150).dead).toBeNull()
+    const g = lap(230)
+    expect(g.dead?.reason).toBe('self')
+  })
+})

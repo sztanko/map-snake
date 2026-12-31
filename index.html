@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Map Snake: the classic game on real city streets</title>
+    <meta name="description" content="Steer a growing snake through the real streets of London, Paris, Tokyo or any place on OpenStreetMap. It obeys one-way roads. You choose the turns." />
+    <meta property="og:title" content="Map Snake" />
+    <meta property="og:description" content="The classic snake game, played on real city streets." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://sztanko.github.io/map-snake/" />
+    <meta property="og:image" content="https://sztanko.github.io/map-snake/preview.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#22323a" />
+    <link rel="icon" href="./favicon.svg" />
+  </head>
+  <body data-state="loading">
+    <div id="map" aria-hidden="true"></div>
+    <canvas id="overlay" aria-label="The game map"></canvas>
+
+    <section id="hud" aria-label="Game status">
+      <div class="where">
+        <div class="plate"><strong id="street"></strong><span id="district"></span></div>
+        <div class="brown"><span id="food-icon"></span><span id="food-street"></span><b id="food-dist"></b></div>
+      </div>
+      <dl class="score">
+        <div><dt>Eaten</dt><dd id="eaten">0</dd></div>
+        <div><dt>Length</dt><dd id="length">60 m</dd></div>
+      </dl>
+      <div class="tools">
+        <button id="b-pause" title="Pause (space)" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
+        <button id="b-view" title="Change view (C)" aria-label="Change view"><svg viewBox="0 0 24 24"><path d="M12 3l7 17-7-4-7 4z" /></svg></button>
+      </div>
+      <canvas id="minimap" aria-hidden="true"></canvas>
+    </section>
+
+    <div id="pads">
+      <button id="b-left" aria-label="Turn left"><svg viewBox="0 0 48 48"><path d="M34 37V25a6 6 0 0 0-6-6H13" /><path class="tip" d="M20 9L9 19l11 10z" /></svg><i></i></button>
+      <button id="b-right" aria-label="Turn right"><svg viewBox="0 0 48 48"><path d="M14 37V25a6 6 0 0 1 6-6h15" /><path class="tip" d="M28 9l11 10-11 10z" /></svg><i></i></button>
+    </div>
+
+    <div id="ready" role="status">
+      <p><b id="ready-title"></b></p>
+      <p class="keys"><kbd>←</kbd><kbd>→</kbd> or <kbd>A</kbd><kbd>D</kbd> choose the next turn. Press twice to take the second road round.</p>
+      <p class="keys more"><kbd>↑</kbd> faster <kbd>↓</kbd> slower <kbd>space</kbd> pause <kbd>C</kbd> view <kbd>N</kbd> night</p>
+      <p class="touch">Swipe or tap the arrows to choose the next turn. Twice takes the second road round.</p>
+      <button id="b-go">Set off</button>
+    </div>
+
+    <main id="menu" class="sign">
+      <header>
+        <img src="./favicon.svg" alt="" width="58" height="58" />
+        <div>
+          <h1>Map Snake</h1>
+          <p>Eat, grow and stay on the map.</p>
+        </div>
+      </header>
+      <div class="scroll">
+        <form id="search" role="search">
+          <label for="q">Play anywhere</label>
+          <div class="row">
+            <input id="q" type="search" placeholder="Your street, town or island" autocomplete="off" />
+            <button type="button" id="b-pick">Pick on map</button>
+          </div>
+          <ul id="hits" hidden></ul>
+        </form>
+        <div id="cities" role="listbox" aria-label="Cities"></div>
+      </div>
+      <fieldset id="pace">
+        <legend>Pace</legend>
+        <label><input type="radio" name="pace" value="calm" />Calm</label>
+        <label><input type="radio" name="pace" value="normal" checked />Normal</label>
+        <label><input type="radio" name="pace" value="rush" />Rush hour</label>
+      </fieldset>
+      <footer>
+        <button id="b-play" class="go">Play</button>
+        <button id="b-theme" class="round" title="Day or night (N)" aria-label="Switch between day and night"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" /></svg></button>
+        <button id="b-sound" class="round" title="Sound (M)" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4.5v-14l-5 4.5z" /><path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /></svg></button>
+      </footer>
+    </main>
+
+    <section id="paused" class="sign card" aria-label="Paused">
+      <h2>Paused</h2>
+      <div class="buttons">
+        <button class="go" id="b-resume">Continue</button>
+        <button id="b-quit">Leave game</button>
+      </div>
+    </section>
+
+    <section id="over" class="sign card red" aria-live="assertive">
+      <h2 id="over-title"></h2>
+      <p id="over-text"></p>
+      <dl>
+        <div><dt>Eaten</dt><dd id="o-eaten"></dd></div>
+        <div><dt>Length</dt><dd id="o-length"></dd></div>
+        <div><dt>Streets</dt><dd id="o-streets"></dd></div>
+        <div><dt>Best</dt><dd id="o-best"></dd></div>
+      </dl>
+      <div class="buttons">
+        <button class="go" id="b-again">Play again</button>
+        <button id="b-cities">Change city</button>
+        <button id="b-share">Share</button>
+      </div>
+    </section>
+
+    <div id="loading" role="status"><span id="loading-text">Unfolding the map…</span><button id="b-cancel" hidden>Cancel</button></div>
+
+    <dialog id="picker" aria-label="Pick a place">
+      <div id="pick-map"></div>
+      <div id="pick-frame" aria-hidden="true"></div>
+      <div class="pick-bar sign">
+        <p>Move the map so the square covers the streets you want.</p>
+        <div class="row">
+          <div class="sizes" role="radiogroup" aria-label="Map size">
+            <label><input type="radio" name="size" value="1400" />Small</label>
+            <label><input type="radio" name="size" value="2200" checked />Medium</label>
+            <label><input type="radio" name="size" value="3200" />Large</label>
+          </div>
+          <button id="b-here" type="button">My location</button>
+        </div>
+        <div class="buttons">
+          <button class="go" id="b-use" type="button">Use this area</button>
+          <button id="b-close" type="button">Back</button>
+        </div>
+      </div>
+    </dialog>
+
+    <p id="credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://github.com/sztanko/map-snake" target="_blank" rel="noopener">Source</a></p>
+    <div id="toast" role="status"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
