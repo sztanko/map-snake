@@ -287,6 +287,11 @@ body:is([data-state='playing'], [data-state='ready']) #minimap { opacity: 1; }
 body[data-view='whole'] #minimap { display: none; }
 body:is([data-state='ready'], [data-state='playing'], [data-state='paused']) #credit { right: auto; left: 14px; }
 
+/* Swipes must reach the map through panels that are fading out, and through the ready card. */
+#menu, #paused, #over, #ready { pointer-events: none; }
+body:is([data-state='ready'], [data-state='playing']) :is(#ready, #hud, #pads, #b-go, #pads button, .tools button) { touch-action: none; }
+body[data-state='menu'] #menu, body[data-state='paused'] #paused, body[data-state='over'] #over, body[data-state='ready'] #b-go { pointer-events: auto; }
+
 /* ---------- Place picker ---------- */
 #picker { border: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: #cfdadf; overflow: hidden; }
 #pick-map { position: absolute; inset: 0; }

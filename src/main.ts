@@ -325,15 +325,16 @@ const touchMode = () => document.body.classList.add('touch-input')
 if (matchMedia('(pointer: coarse)').matches) touchMode()
 addEventListener('pointerdown', (e) => e.pointerType === 'touch' && touchMode(), true)
 {
-  // A swipe counts as soon as it is long enough; keep the finger down to swipe again.
-  const el = overlay.canvas
+  // A swipe counts as soon as it is long enough. It may start anywhere, even on a button:
+  // browsers like to snap touches to the nearest one.
   let from: { id: number; x: number; y: number } | null = null
-  el.addEventListener('pointerdown', (e) => {
+  addEventListener('pointerdown', (e) => {
+    if (state !== 'playing' && state !== 'ready') return
+    if ((e.target as HTMLElement).closest('#pads, .tools, a')) return
     unlockAudio()
     from = { id: e.pointerId, x: e.clientX, y: e.clientY }
-    el.setPointerCapture(e.pointerId)
   })
-  el.addEventListener('pointermove', (e) => {
+  addEventListener('pointermove', (e) => {
     if (from?.id !== e.pointerId) return
     const dx = e.clientX - from.x
     const dy = e.clientY - from.y
@@ -343,8 +344,9 @@ addEventListener('pointerdown', (e) => e.pointerType === 'touch' && touchMode(),
     from = null
   })
   const end = () => { from = null }
-  el.addEventListener('pointerup', end)
-  el.addEventListener('pointercancel', end)
+  addEventListener('pointerup', end)
+  addEventListener('pointercancel', end)
+  const el = overlay.canvas
   el.addEventListener('wheel', (e) => {
     if (state === 'playing' || state === 'ready') camera.zoomBy = Math.min(Math.max(camera.zoomBy - e.deltaY / 600, -1.5), 1.5)
   }, { passive: true })
