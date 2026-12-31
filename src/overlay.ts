@@ -174,7 +174,9 @@ export class Overlay {
     const [x, y] = this.screen(game.food.at)
     const m = 34
     const box = { l: inset.left + m, t: inset.top + m, r: this.w - inset.right - m, b: this.h - inset.bottom - m }
-    if (x > box.l && x < box.r && y > box.t && y < box.b) return
+    // Clearly on screen already. The corners are covered by signs, so only the middle counts at the top.
+    const covered = y < inset.top && (x < this.w * 0.35 || x > this.w * 0.75)
+    if (x > 22 && x < this.w - 22 && y > 22 && y < this.h - inset.bottom - 12 && !covered) return
     const c = this.c
     // Projecting is unreliable behind a tilted camera, so aim using the compass instead.
     const h = game.head
