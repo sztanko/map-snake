@@ -147,10 +147,30 @@ function openPlace(p: Place) {
     return city
   })
 }
+/**
+ * A link to a place this copy of the game does not know. Browsers keep the page for a while, so the place may
+ * have been added since: fetch the page again and, if it is a newer build, restart with the same link.
+ */
+async function openUnknown(id: string) {
+  busy('Looking for that place…')
+  try {
+    const res = await fetch(location.pathname, { cache: 'reload', signal: AbortSignal.timeout(6000) })
+    const latest = /assets\/index-[\w-]+\.js/.exec(await res.text())?.[0]
+    const mine = document.querySelector<HTMLScriptElement>('script[type=module]')?.src ?? ''
+    // Restart at most once per build, whatever the caches in between do.
+    if (latest && !mine.endsWith(latest) && store.get('updated') !== latest) {
+      store.set('updated', latest)
+      location.reload()
+      return
+    }
+  } catch { /* offline or too slow: play what we have */ }
+  toast('This link points to a place the game does not know, so here is London.')
+  return openPreset('london')
+}
 /** Opens whatever a URL fragment or a stored id refers to. */
 function openId(id: string): Promise<void> {
   const m = /^@(-?[\d.]+),(-?[\d.]+),(\d+)(?:,(.*))?$/.exec(id)
-  if (!m) return openPreset(id)
+  if (!m) return !id || PRESETS.some((c) => c.id === id) ? openPreset(id) : openUnknown(id)
   const [lat, lon, size] = [+m[1], +m[2], +m[3]]
   if (!(Math.abs(lat) < 80) || !(Math.abs(lon) <= 180)) return openPreset('')
   let name = 'Your place'
