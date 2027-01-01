@@ -22,7 +22,7 @@ for (const c of PRESETS) {
       if (i) await new Promise((r) => setTimeout(r, 15000 * i))
       const res = await fetch('https://overpass-api.de/api/interpreter', {
         method: 'POST',
-        headers: { 'User-Agent': 'map-snake-bake/1.0' },
+        headers: { 'User-Agent': 'osm-extract/1.0' },
         body: new URLSearchParams({ data: q }),
       })
       if (res.ok) text = await res.text()

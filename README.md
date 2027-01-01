@@ -29,7 +29,7 @@ The snake follows the roads of a real city, gets longer with every meal, and mus
 
 ## Cities
 
-Sixteen cities come ready-made. For anywhere else, search for a place or pick a square on the map. The link in the address bar opens the same place for someone else. In places with few roads, footpaths are used too, which is how Venice works.
+Twenty places come ready-made. For anywhere else, search for a place or pick a square on the map. The link in the address bar opens the same place for someone else. In places with few roads, footpaths are used too, which is how Venice works.
 
 ## How it works
 
